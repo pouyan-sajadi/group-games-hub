@@ -13,8 +13,61 @@
   localStorage.setItem('gg_playerId', playerId);
 
   const savedUsername = (localStorage.getItem('gg_username') || '').trim();
-  const urlParams = new URLSearchParams(window.location.search);
-  const initialRoomParam = (urlParams.get('room') || '').replace(/\D/g, '').slice(0, 5);
+  const initialRoute = parseRoute(window.location.pathname, window.location.search);
+  const initialRoomParam = initialRoute.type === 'room' ? initialRoute.code : '';
+  let navDepth = 0;
+
+  function parseRoute(pathname = location.pathname, search = location.search) {
+    const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+    const params = new URLSearchParams(search || '');
+
+    const roomMatch = cleanPath.match(/^\/room\/(\d{4,5})$/);
+    if (roomMatch) return { type: 'room', code: roomMatch[1] };
+
+    const legacyRoom = (params.get('room') || '').replace(/\D/g, '').slice(0, 5);
+    if (cleanPath === '/' && legacyRoom.length >= 4) return { type: 'room', code: legacyRoom };
+
+    if (cleanPath === '/leaderboard') {
+      return { type: 'leaderboard', game: params.get('game') || 'all' };
+    }
+
+    const profileMatch = cleanPath.match(/^\/profile\/(.+)$/);
+    if (profileMatch) {
+      let username = profileMatch[1];
+      try {
+        username = decodeURIComponent(username);
+      } catch (_) {}
+      return { type: 'profile', username };
+    }
+
+    if (cleanPath === '/solo') return { type: 'solo' };
+    return { type: 'home' };
+  }
+
+  function setRouteUrl(url, { replace = false } = {}) {
+    const current = location.pathname + location.search;
+    if (current === url) return;
+    if (replace) {
+      window.history.replaceState({ app: true, depth: navDepth }, '', url);
+    } else {
+      navDepth += 1;
+      window.history.pushState({ app: true, depth: navDepth }, '', url);
+    }
+  }
+
+  function goBackOrHome() {
+    if (navDepth > 0) {
+      window.history.back();
+    } else {
+      navigateHome({ replace: true });
+    }
+  }
+
+  function navigateHome({ replace = false } = {}) {
+    state.view = state.username ? 'home' : 'auth';
+    setRouteUrl('/', { replace });
+    render();
+  }
 
   const state = {
     view: savedUsername ? 'home' : 'auth', // 'auth' | 'home' | 'profile' | 'leaderboard' | 'solo_setup' | 'solo_countdown' | 'solo_active' | 'solo_summary' | 'room'
@@ -453,6 +506,9 @@
         if (msg.code === 'ROOM_NOT_FOUND' && state.autoRejoining) {
           state.autoRejoining = false;
           clearRoomSession();
+          if (location.pathname.startsWith('/room/')) {
+            setRouteUrl('/', { replace: true });
+          }
           return;
         }
         state.autoRejoining = false;
@@ -468,6 +524,8 @@
       }
 
       if (msg.type === 'state') {
+        const wasAutoRejoining = state.autoRejoining;
+        const wasInRoom = state.view === 'room';
         state.autoRejoining = false;
         const prevPhase = state.game ? state.game.phase : null;
         if (typeof msg.serverTime === 'number') {
@@ -481,9 +539,9 @@
 
         saveRoomSession(state.room.code);
 
-        // Update URL with room code quietly
-        const newUrl = `${location.pathname}?room=${encodeURIComponent(state.room.code)}`;
-        window.history.replaceState({}, '', newUrl);
+        // Push clean room URL when entering from Home; replace on updates/rejoins
+        const roomUrl = `/room/${encodeURIComponent(state.room.code)}`;
+        setRouteUrl(roomUrl, { replace: wasInRoom || wasAutoRejoining });
 
         // Manage tilt sensor lifecycle for multiplayer active player
         const isActiveMe =
@@ -549,7 +607,7 @@
     sendWS({ type: 'word_action', action });
   }
 
-  function leaveToHome(alreadyLeft = false) {
+  function cleanupActiveSession(alreadyLeft = false) {
     tilt.stop();
     releaseWakeLock();
     unlockLandscape();
@@ -562,23 +620,25 @@
     }
     state.room = null;
     state.game = null;
+  }
+
+  function leaveToHome(alreadyLeft = false) {
+    cleanupActiveSession(alreadyLeft);
     state.view = state.username ? 'home' : 'auth';
-    window.history.replaceState({}, '', location.pathname);
+    setRouteUrl('/', { replace: true });
     render();
   }
 
   function signOutUser() {
-    clearRoomSession();
+    cleanupActiveSession(false);
     localStorage.removeItem('gg_username');
     state.username = '';
     state.authInput = '';
     state.authError = '';
     state.authErrorKind = null;
     state.authTab = 'signin';
-    state.room = null;
-    state.game = null;
     state.view = 'auth';
-    window.history.replaceState({}, '', location.pathname);
+    setRouteUrl('/', { replace: true });
     render();
   }
 
@@ -623,9 +683,21 @@
       state.authError = '';
       state.authErrorKind = null;
       localStorage.setItem('gg_username', handle);
-      state.view = 'home';
       showToast(mode === 'register' ? `خوش اومدی @${handle}! 🎉` : `خوش برگشتی @${handle}! 👋`);
-      render();
+      const routeAfterAuth = parseRoute();
+      if (routeAfterAuth.type === 'room') {
+        state.joinCode = routeAfterAuth.code;
+        state.view = 'home';
+        render();
+        sendWS({
+          type: 'join_room',
+          code: routeAfterAuth.code,
+          username: state.username,
+          playerId: state.you,
+        });
+      } else {
+        applyRoute(routeAfterAuth, { skipHistory: true });
+      }
     } catch (_) {
       state.authLoading = false;
       state.authError = 'ارتباط با سرور برقرار نشد. اینترنت رو چک کن.';
@@ -634,7 +706,7 @@
     }
   }
 
-  async function openProfile(username, returnView = 'home') {
+  async function openProfile(username, returnView = 'home', { skipHistory = false, replace = false } = {}) {
     const target = (username || state.username || '').trim();
     if (!target) return;
     state.profile = {
@@ -645,6 +717,9 @@
       data: null,
     };
     state.view = 'profile';
+    if (!skipHistory) {
+      setRouteUrl(`/profile/${encodeURIComponent(target)}`, { replace });
+    }
     render();
 
     try {
@@ -666,11 +741,15 @@
     }
   }
 
-  async function openLeaderboard(game = 'all') {
+  async function openLeaderboard(game = 'all', { skipHistory = false, replace = false } = {}) {
     state.leaderboard.game = game;
     state.leaderboard.loading = true;
     state.leaderboard.error = '';
     state.view = 'leaderboard';
+    if (!skipHistory) {
+      const url = game && game !== 'all' ? `/leaderboard?game=${encodeURIComponent(game)}` : '/leaderboard';
+      setRouteUrl(url, { replace });
+    }
     render();
 
     try {
@@ -691,6 +770,77 @@
       render();
     }
   }
+
+  function openSoloSetup({ skipHistory = false, replace = false } = {}) {
+    state.view = 'solo_setup';
+    if (!skipHistory) {
+      setRouteUrl('/solo', { replace });
+    }
+    render();
+  }
+
+  function applyRoute(route, { skipHistory = true } = {}) {
+    if (!state.username) {
+      state.view = 'auth';
+      render();
+      return;
+    }
+    if (route.type === 'leaderboard') {
+      openLeaderboard(route.game || 'all', { skipHistory });
+      return;
+    }
+    if (route.type === 'profile' && route.username) {
+      openProfile(route.username, 'home', { skipHistory });
+      return;
+    }
+    if (route.type === 'solo') {
+      openSoloSetup({ skipHistory });
+      return;
+    }
+    if (route.type === 'room' && route.code) {
+      state.joinCode = route.code;
+      state.view = 'home';
+      render();
+      sendWS({
+        type: 'join_room',
+        code: route.code,
+        username: state.username,
+        playerId: state.you,
+      });
+      return;
+    }
+    state.view = 'home';
+    render();
+  }
+
+  // Handle browser / phone Back & Forward buttons
+  window.addEventListener('popstate', (ev) => {
+    const nextRoute = parseRoute();
+
+    // Protect against accidentally backing out of an active multiplayer game
+    if (state.view === 'room' && state.room) {
+      const stillSameRoom = nextRoute.type === 'room' && nextRoute.code === state.room.code;
+      if (!stillSameRoom) {
+        const isLiveGame =
+          state.game && state.game.phase !== 'lobby' && state.game.phase !== 'game_over';
+        if (isLiveGame && !window.confirm('بازی در جریانه! مطمئنی می‌خوای از اتاق خارج بشی؟')) {
+          setRouteUrl(`/room/${encodeURIComponent(state.room.code)}`);
+          return;
+        }
+        cleanupActiveSession(false);
+      }
+    } else if (state.view === 'solo_countdown' || state.view === 'solo_active') {
+      clearSoloTimers();
+      tilt.stop();
+      releaseWakeLock();
+      unlockLandscape();
+      clearTimeout(state.flashTimer);
+      state.flashType = null;
+    }
+
+    navDepth = ev.state && typeof ev.state.depth === 'number' ? ev.state.depth : 0;
+    applyRoute(nextRoute, { skipHistory: true });
+  });
 
   // --- Solo Quick Mode Logic ---
   function clearSoloTimers() {
@@ -1238,8 +1388,7 @@
     });
 
     document.getElementById('btn-solo-mode').addEventListener('click', () => {
-      state.view = 'solo_setup';
-      render();
+      openSoloSetup();
     });
   }
 
@@ -1386,8 +1535,7 @@
     `;
 
     document.getElementById('btn-profile-back').addEventListener('click', () => {
-      state.view = p.returnView || 'home';
-      render();
+      goBackOrHome();
     });
   }
 
@@ -1497,12 +1645,11 @@
     `;
 
     document.getElementById('btn-lb-back').addEventListener('click', () => {
-      state.view = 'home';
-      render();
+      goBackOrHome();
     });
 
     document.querySelectorAll('[data-lb-game]').forEach((btn) => {
-      btn.addEventListener('click', () => openLeaderboard(btn.dataset.lbGame));
+      btn.addEventListener('click', () => openLeaderboard(btn.dataset.lbGame, { replace: true }));
     });
 
     document.querySelectorAll('[data-lb-sort]').forEach((btn) => {
@@ -1574,8 +1721,7 @@
     `;
 
     document.getElementById('btn-back-home').addEventListener('click', () => {
-      state.view = 'home';
-      render();
+      goBackOrHome();
     });
 
     document.querySelectorAll('[data-dur]').forEach((btn) => {
@@ -1785,7 +1931,7 @@
     const bluePlayers = players.filter((p) => p.team === 'blue');
     const redPlayers = players.filter((p) => p.team === 'red');
     const currentGame = getGameInfo(settings.gameType);
-    const inviteUrl = `${location.origin}${location.pathname}?room=${code}`;
+    const inviteUrl = `${location.origin}/room/${code}`;
 
     let qrSvg = '';
     if (state.showQr && window.QRCodeSVG) {
@@ -2667,6 +2813,8 @@
   // --- Bootstrap ---
   async function init() {
     updateForeheadViewport();
+    window.history.replaceState({ app: true, depth: 0 }, '', location.pathname + location.search);
+
     try {
       const res = await fetch('/api/categories');
       const data = await res.json();
@@ -2682,27 +2830,46 @@
       state.games = [];
     }
 
-    render();
+    const startRoute = parseRoute();
 
-    // Seamless Auto-Rejoin after Safari refresh / reopen (4h TTL)
-    if (state.username) {
-      const savedSession = loadRoomSession();
-      const targetCode =
-        savedSession &&
-        savedSession.username === state.username &&
-        (!initialRoomParam || initialRoomParam === savedSession.roomCode)
-          ? savedSession.roomCode
-          : null;
+    if (!state.username) {
+      state.view = 'auth';
+      render();
+      return;
+    }
 
-      if (targetCode) {
+    // Honor direct URLs (/leaderboard, /profile/<user>, /solo, /room/<code>)
+    if (startRoute.type !== 'home') {
+      if (startRoute.type === 'room') {
         state.autoRejoining = true;
+        state.joinCode = startRoute.code;
+        state.view = 'home';
+        render();
+        const saved = loadRoomSession();
         sendWS({
           type: 'join_room',
-          code: targetCode,
+          code: startRoute.code,
           username: state.username,
-          playerId: savedSession.playerId || state.you,
+          playerId: (saved && saved.playerId) || state.you,
         });
+      } else {
+        applyRoute(startRoute, { skipHistory: true });
       }
+      return;
+    }
+
+    render();
+
+    // Seamless Auto-Rejoin on `/` after Safari refresh / reopen (4h TTL)
+    const savedSession = loadRoomSession();
+    if (savedSession && savedSession.username === state.username && savedSession.roomCode) {
+      state.autoRejoining = true;
+      sendWS({
+        type: 'join_room',
+        code: savedSession.roomCode,
+        username: state.username,
+        playerId: savedSession.playerId || state.you,
+      });
     }
   }
 

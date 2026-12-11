@@ -1,5 +1,6 @@
 const { HeadsUpGame } = require('./headsup');
 const { StopClockGame } = require('./stop-clock');
+const { PublicGoodsGame } = require('./public-goods');
 
 /**
  * Central catalog of all games in the Group Games Hub.
@@ -75,15 +76,15 @@ const GAME_REGISTRY = [
   {
     id: 'public-goods',
     nameFa: 'صندوق مشترک و گلدن بالز',
-    nameEn: 'Public Goods + Golden Balls',
+    nameEn: 'Public Goods & Golden Balls',
     emoji: '💰',
-    mode: 'strategy',
-    minPlayers: 4,
+    mode: 'ffa',
+    minPlayers: 2,
     maxPlayers: 16,
-    status: 'planned',
+    status: 'live',
     supportsMidGameJoin: true,
-    descriptionFa: 'اعتماد یا خیانت؟ تو صندوق مشترک سرمایه‌گذاری کن و در فینال گلدن بالز تصمیم سرنوشت‌ساز بگیر!',
-    create: null,
+    descriptionFa: 'هر دور ۱۰ سکه داری! یا همکاری کن صندوق دو برابر شه، یا حرص بزن؛ و در آخر فینال تقسیم یا دزدی!',
+    create: (room, broadcastFn, hooks) => new PublicGoodsGame(room, broadcastFn, hooks),
   },
   {
     id: 'mind-lab',

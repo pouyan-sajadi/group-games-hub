@@ -40,6 +40,12 @@ class Room {
       roundsPerPlayer: 1,
       category: 'choice', // 'choice' | 'mix' | categoryId
       showWordToOthers: true,
+      // Public Goods & Golden Balls settings
+      pgRounds: 5, // 3 | 5 | 7
+      pgRoundDuration: 60, // 60 | 120 | 0 (no limit)
+      pgRevealMode: 'anonymous', // 'anonymous' | 'stingiest' | 'full'
+      pgGoldenBalls: true,
+      pgTwists: true,
     };
 
     this.players.set(hostPlayer.id, hostPlayer);
@@ -419,6 +425,23 @@ class Room {
     }
     if (typeof patch.showWordToOthers === 'boolean') {
       this.settings.showWordToOthers = patch.showWordToOthers;
+    }
+    if (typeof patch.pgRounds === 'number' || typeof patch.pgRounds === 'string') {
+      const r = Number(patch.pgRounds);
+      if ([3, 5, 7].includes(r)) this.settings.pgRounds = r;
+    }
+    if (typeof patch.pgRoundDuration === 'number' || typeof patch.pgRoundDuration === 'string') {
+      const d = Number(patch.pgRoundDuration);
+      if ([0, 60, 120].includes(d)) this.settings.pgRoundDuration = d;
+    }
+    if (['anonymous', 'stingiest', 'full'].includes(patch.pgRevealMode)) {
+      this.settings.pgRevealMode = patch.pgRevealMode;
+    }
+    if (typeof patch.pgGoldenBalls === 'boolean') {
+      this.settings.pgGoldenBalls = patch.pgGoldenBalls;
+    }
+    if (typeof patch.pgTwists === 'boolean') {
+      this.settings.pgTwists = patch.pgTwists;
     }
 
     this.touch();

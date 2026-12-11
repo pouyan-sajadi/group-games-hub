@@ -556,6 +556,9 @@
         if (window.StopClockUI && typeof window.StopClockUI.onStateUpdate === 'function') {
           window.StopClockUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
         }
+        if (window.PublicGoodsUI && typeof window.PublicGoodsUI.onStateUpdate === 'function') {
+          window.PublicGoodsUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
+        }
 
         if (msg.lastAction && isActiveMe) {
           if (msg.lastAction.by !== state.you) {
@@ -607,6 +610,9 @@
     clearSoloTimers();
     if (window.StopClockUI && typeof window.StopClockUI.cleanup === 'function') {
       window.StopClockUI.cleanup();
+    }
+    if (window.PublicGoodsUI && typeof window.PublicGoodsUI.cleanup === 'function') {
+      window.PublicGoodsUI.cleanup();
     }
     clearRoomSession();
     state.showQr = false;
@@ -1033,6 +1039,15 @@
         descriptionFa: 'شمارش معکوس پنهان! هر کی دیرتر بزنه حذف می‌شه و کمترین اختلاف زمان برنده است.',
       };
     }
+    if (gameType === 'public-goods') {
+      return {
+        id: 'public-goods',
+        nameFa: 'صندوق مشترک و گلدن بالز',
+        nameEn: 'Public Goods & Golden Balls',
+        emoji: '💰',
+        descriptionFa: 'هر دور ۱۰ سکه داری! یا همکاری کن صندوق دو برابر شه، یا حرص بزن؛ و در آخر فینال تقسیم یا دزدی!',
+      };
+    }
     return {
       id: gameType || 'headsup',
       nameFa: 'هدزآپ فارسی',
@@ -1313,6 +1328,14 @@
               maxPlayers: 16,
               descriptionFa: 'شمارش معکوس پنهان! هر کی دیرتر بزنه حذف می‌شه',
             },
+            {
+              id: 'public-goods',
+              nameFa: 'صندوق مشترک و گلدن بالز',
+              emoji: '💰',
+              minPlayers: 2,
+              maxPlayers: 16,
+              descriptionFa: 'هر دور ۱۰ سکه داری! همکاری یا حرص، و در آخر فینال تقسیم یا دزدی!',
+            },
           ];
 
     if (!liveGames.some((g) => g.id === state.selectedHomeGame)) {
@@ -1353,6 +1376,8 @@
                 const shortSub =
                   g.id === 'stop-clock'
                     ? 'شمارش معکوس پنهان و حذفی'
+                    : g.id === 'public-goods'
+                    ? 'صندوق مشترک، اعتماد یا خیانت و فینال تقسیم یا دزدی!'
                     : 'حدس کلمه فارسی روی پیشونی';
                 return `
                   <button
@@ -1803,6 +1828,13 @@
     ) {
       return window.StopClockUI.render($app, getStopClockCtx());
     }
+    if (
+      state.room.settings.gameType === 'public-goods' &&
+      window.PublicGoodsUI &&
+      typeof window.PublicGoodsUI.render === 'function'
+    ) {
+      return window.PublicGoodsUI.render($app, getStopClockCtx());
+    }
     if (phase === 'turn_ready') return renderTurnReady();
     if (phase === 'turn_countdown') return renderTurnCountdown();
     if (phase === 'turn_active') return renderTurnActive();
@@ -1860,6 +1892,18 @@
     const { code, players, settings, hostId } = state.room;
     const isHost = state.you === hostId;
     const isStopClock = settings.gameType === 'stop-clock';
+    const isPublicGoods = settings.gameType === 'public-goods';
+    const isTeamGame = !isStopClock && !isPublicGoods;
+    const pgRounds = [3, 5, 7].includes(Number(settings.pgRounds)) ? Number(settings.pgRounds) : 5;
+    const pgRoundDuration = [0, 60, 120].includes(Number(settings.pgRoundDuration))
+      ? Number(settings.pgRoundDuration)
+      : 60;
+    const pgRevealMode = ['anonymous', 'stingiest', 'full'].includes(settings.pgRevealMode)
+      ? settings.pgRevealMode
+      : 'anonymous';
+    const pgGoldenBalls =
+      typeof settings.pgGoldenBalls === 'boolean' ? settings.pgGoldenBalls : true;
+    const pgTwists = typeof settings.pgTwists === 'boolean' ? settings.pgTwists : true;
     const me = players.find((p) => p.id === state.you);
     const bluePlayers = players.filter((p) => p.team === 'blue');
     const redPlayers = players.filter((p) => p.team === 'red');
@@ -1924,14 +1968,14 @@
           <div class="card-title">
             <span>👥 بازیکنان (${toFarsiDigits(players.length)} نفر)</span>
             ${
-              !isStopClock && settings.mode === 'teams' && isHost
+              isTeamGame && settings.mode === 'teams' && isHost
                 ? '<button id="btn-balance" class="btn btn-secondary btn-sm">🎲 تقسیم تصادفی</button>'
                 : ''
             }
           </div>
 
           ${
-            !isStopClock && settings.mode === 'teams'
+            isTeamGame && settings.mode === 'teams'
               ? `
             <div class="teams-grid">
               <div class="team-col blue">
@@ -1986,6 +2030,84 @@
               <div class="sc-lobby-rule-item">📉 اگه همه به‌موقع بزنن، نفر آخر جدول (بدترین زمان) حذف می‌شه!</div>
               <div class="sc-lobby-rule-item">🔔 هر کی دکمه رو بزنه صداش پخش می‌شه تا فشار رو بالا ببره!</div>
               <div class="sc-lobby-rule-item">🏆 هر دور میزبان زمان جدید می‌ده تا آخرین بازمانده قهرمان بشه!</div>
+            </div>
+          </section>
+        `
+            : isPublicGoods
+            ? `
+          <section class="card pg-lobby-card">
+            <div class="card-title">
+              <span>💰 تنظیمات صندوق مشترک و گلدن بالز</span>
+              ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
+            </div>
+            <p class="pg-lobby-desc">
+              هر دور <strong>۱۰ سکه</strong> تازه می‌گیری! یا بریز تو صندوق مشترک تا ۲ برابر شه و بین همه تقسیم شه، یا بذار تو جیبت — ولی اگه صندوق به حد نصاب نرسه می‌سوزه!
+            </p>
+
+            <label class="field-label">تعداد دورهای صندوق</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[3, 5, 7]
+                .map(
+                  (r) => `
+                <button class="seg-btn ${pgRounds === r ? 'active' : ''}" data-pg-rounds="${r}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(r)} دور
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label">زمان هر دور</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[
+                { val: 60, label: '۶۰ ثانیه' },
+                { val: 120, label: '۱۲۰ ثانیه' },
+                { val: 0, label: 'بدون محدودیت' },
+              ]
+                .map(
+                  (opt) => `
+                <button class="seg-btn ${pgRoundDuration === opt.val ? 'active' : ''}" data-pg-duration="${opt.val}" ${!isHost ? 'disabled' : ''}>
+                  ${opt.label}
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label">شفافیت پایان هر دور</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[
+                { val: 'anonymous', label: '🕵️ ناشناس' },
+                { val: 'stingiest', label: '😈 افشای خسیس‌ترین' },
+                { val: 'full', label: '🔎 شفاف کامل' },
+              ]
+                .map(
+                  (opt) => `
+                <button class="seg-btn ${pgRevealMode === opt.val ? 'active' : ''}" data-pg-reveal="${opt.val}" ${!isHost ? 'disabled' : ''}>
+                  ${opt.label}
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <div class="toggle-row">
+              <div>
+                <div class="toggle-text">🏆 فینال گلدن بالز (تقسیم یا دزدی)</div>
+                <div class="toggle-sub">۲ نفر اول سر کل سکه‌هاشون رو در رو تصمیم می‌گیرن</div>
+              </div>
+              <label class="switch">
+                <input id="chk-pg-golden" type="checkbox" ${pgGoldenBalls ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row" style="margin-top: 6px;">
+              <div>
+                <div class="toggle-text">✨ دورهای ویژه (حسابرسی + صندوق طلایی ۲٫۵×)</div>
+                <div class="toggle-sub">دور میانی افشای ۰ سکه‌ها و دور آخر ضریب ۲٫۵ برابر</div>
+              </div>
+              <label class="switch">
+                <input id="chk-pg-twists" type="checkbox" ${pgTwists ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
             </div>
           </section>
         `
@@ -2177,6 +2299,43 @@
       if (chkShowOthers) {
         chkShowOthers.addEventListener('change', (e) => {
           sendWS({ type: 'update_settings', settings: { showWordToOthers: e.target.checked } });
+        });
+      }
+      // Public Goods & Golden Balls Lobby Settings
+      document.querySelectorAll('[data-pg-rounds]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { pgRounds: Number(btn.dataset.pgRounds) },
+          })
+        );
+      });
+      document.querySelectorAll('[data-pg-duration]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { pgRoundDuration: Number(btn.dataset.pgDuration) },
+          })
+        );
+      });
+      document.querySelectorAll('[data-pg-reveal]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { pgRevealMode: btn.dataset.pgReveal },
+          })
+        );
+      });
+      const chkPgGolden = document.getElementById('chk-pg-golden');
+      if (chkPgGolden) {
+        chkPgGolden.addEventListener('change', (e) => {
+          sendWS({ type: 'update_settings', settings: { pgGoldenBalls: e.target.checked } });
+        });
+      }
+      const chkPgTwists = document.getElementById('chk-pg-twists');
+      if (chkPgTwists) {
+        chkPgTwists.addEventListener('change', (e) => {
+          sendWS({ type: 'update_settings', settings: { pgTwists: e.target.checked } });
         });
       }
       document.getElementById('btn-start-game').addEventListener('click', () => {

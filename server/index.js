@@ -298,6 +298,47 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
           currentRoom.game.finishGame(currentPlayerId);
         }
         break;
+      // --- Public Goods & Golden Balls (صندوق مشترک و گلدن بالز) actions ---
+      case 'pg_contribute':
+        if (typeof currentRoom.game.submitContribution === 'function') {
+          const res = currentRoom.game.submitContribution(currentPlayerId, msg.amount);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'pg_force_reveal':
+        if (typeof currentRoom.game.forceReveal === 'function') {
+          const res = currentRoom.game.forceReveal(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'pg_next':
+        if (typeof currentRoom.game.nextStep === 'function') {
+          const res = currentRoom.game.nextStep(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'pg_finale_choice':
+        if (typeof currentRoom.game.submitFinaleChoice === 'function') {
+          const res = currentRoom.game.submitFinaleChoice(currentPlayerId, msg.choice);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'pg_spectator_bet':
+        if (typeof currentRoom.game.submitSpectatorBet === 'function') {
+          const res = currentRoom.game.submitSpectatorBet(currentPlayerId, msg.bet);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
       default:
         break;
     }

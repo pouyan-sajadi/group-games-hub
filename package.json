@@ -1,0 +1,12 @@
+{
+  "name": "group-games-hub",
+  "version": "1.0.0",
+  "description": "Multiplayer phone party games for friends (starting with Farsi Heads Up!)",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

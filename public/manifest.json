@@ -1,0 +1,21 @@
+{
+  "name": "Group Games Hub — هدزآپ فارسی",
+  "short_name": "هدزآپ فارسی",
+  "description": "هاب بازی‌های دورهمی موبایلی برای جمع‌های ۴ تا ۱۶ نفره — شروع با هدزآپ فارسی!",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1020",
+  "theme_color": "#0b1020",
+  "dir": "rtl",
+  "lang": "fa",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

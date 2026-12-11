@@ -1,0 +1,11 @@
+.git
+.gitignore
+node_modules
+.env
+.env.*
+.DS_Store
+*.log
+docs
+supabase
+render.yaml
+README.md

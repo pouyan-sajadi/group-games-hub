@@ -27,10 +27,6 @@
     const legacyRoom = (params.get('room') || '').replace(/\D/g, '').slice(0, 5);
     if (cleanPath === '/' && legacyRoom.length >= 4) return { type: 'room', code: legacyRoom };
 
-    if (cleanPath === '/leaderboard') {
-      return { type: 'leaderboard', game: params.get('game') || 'all' };
-    }
-
     const profileMatch = cleanPath.match(/^\/profile\/(.+)$/);
     if (profileMatch) {
       let username = profileMatch[1];
@@ -70,7 +66,7 @@
   }
 
   const state = {
-    view: savedUsername ? 'home' : 'auth', // 'auth' | 'home' | 'profile' | 'leaderboard' | 'solo_setup' | 'solo_countdown' | 'solo_active' | 'solo_summary' | 'room'
+    view: savedUsername ? 'home' : 'auth', // 'auth' | 'home' | 'profile' | 'solo_setup' | 'solo_countdown' | 'solo_active' | 'solo_summary' | 'room'
     username: savedUsername,
     authTab: 'signin', // 'signin' | 'register'
     authInput: '',
@@ -101,14 +97,6 @@
     profile: {
       username: '',
       returnView: 'home',
-      loading: false,
-      error: '',
-      data: null,
-    },
-    // Leaderboard view state
-    leaderboard: {
-      game: 'all',
-      sortBy: 'wins', // 'wins' | 'score' | 'time'
       loading: false,
       error: '',
       data: null,
@@ -715,7 +703,7 @@
   }
 
   async function openProfile(username, returnView = 'home', { skipHistory = false, replace = false } = {}) {
-    const target = (username || state.username || '').trim();
+    const target = (state.username || username || '').trim();
     if (!target) return;
     state.profile = {
       username: target,
@@ -749,36 +737,6 @@
     }
   }
 
-  async function openLeaderboard(game = 'all', { skipHistory = false, replace = false } = {}) {
-    state.leaderboard.game = game;
-    state.leaderboard.loading = true;
-    state.leaderboard.error = '';
-    state.view = 'leaderboard';
-    if (!skipHistory) {
-      const url = game && game !== 'all' ? `/leaderboard?game=${encodeURIComponent(game)}` : '/leaderboard';
-      setRouteUrl(url, { replace });
-    }
-    render();
-
-    try {
-      const res = await fetch(`/api/leaderboard?game=${encodeURIComponent(game)}`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.ok) {
-        state.leaderboard.loading = false;
-        state.leaderboard.error = data.error || 'خطا در دریافت جدول افتخارات.';
-        render();
-        return;
-      }
-      state.leaderboard.loading = false;
-      state.leaderboard.data = data;
-      render();
-    } catch (_) {
-      state.leaderboard.loading = false;
-      state.leaderboard.error = 'خطا در ارتباط با سرور.';
-      render();
-    }
-  }
-
   function openSoloSetup({ skipHistory = false, replace = false } = {}) {
     state.view = 'solo_setup';
     if (!skipHistory) {
@@ -793,12 +751,8 @@
       render();
       return;
     }
-    if (route.type === 'leaderboard') {
-      openLeaderboard(route.game || 'all', { skipHistory });
-      return;
-    }
-    if (route.type === 'profile' && route.username) {
-      openProfile(route.username, 'home', { skipHistory });
+    if (route.type === 'profile') {
+      openProfile(state.username, 'home', { skipHistory });
       return;
     }
     if (route.type === 'solo') {
@@ -1217,7 +1171,6 @@
     if (state.view === 'auth' || !state.username) return renderAuth();
     if (state.view === 'home') return renderHome();
     if (state.view === 'profile') return renderProfile();
-    if (state.view === 'leaderboard') return renderLeaderboard();
     if (state.view === 'solo_setup') return renderSoloSetup();
     if (state.view === 'solo_countdown') return renderSoloCountdown();
     if (state.view === 'solo_active') return renderSoloActive();
@@ -1378,9 +1331,6 @@
             <button id="btn-my-profile" class="btn btn-secondary btn-sm" style="width:100%;">
               👤 پروفایل من
             </button>
-            <button id="btn-open-leaderboard" class="btn btn-secondary btn-sm" style="width:100%;">
-              🏆 جدول افتخارات
-            </button>
           </div>
         </div>
 
@@ -1445,18 +1395,6 @@
           </div>
         </section>
 
-        <section class="card">
-          <div class="card-title">
-            <span>⚡ هدزآپ سریع روی همین گوشی</span>
-          </div>
-          <p style="margin: 0 0 12px; color: var(--text-muted); font-size: 0.9rem; line-height: 1.5;">
-            بدون ساخت اتاق و خیلی سریع دسته‌بندی فارسی انتخاب کن و گوشی رو بذار روی پیشونیت!
-          </p>
-          <button id="btn-solo-mode" class="btn btn-accent">
-            🎯 شروع بازی سریع تک‌گوشی
-          </button>
-        </section>
-
         ${renderUpcomingGamesCard()}
       </main>
     `;
@@ -1479,9 +1417,6 @@
     document.getElementById('btn-my-profile').addEventListener('click', () =>
       openProfile(state.username, 'home')
     );
-    document.getElementById('btn-open-leaderboard').addEventListener('click', () =>
-      openLeaderboard('all')
-    );
 
     document.getElementById('btn-create-room').addEventListener('click', () => {
       ensureAudio();
@@ -1503,10 +1438,6 @@
       state.joinCode = code;
       ensureAudio();
       sendWS({ type: 'join_room', code, username: state.username, playerId: state.you });
-    });
-
-    document.getElementById('btn-solo-mode').addEventListener('click', () => {
-      openSoloSetup();
     });
   }
 
@@ -1655,131 +1586,6 @@
 
     document.getElementById('btn-profile-back').addEventListener('click', () => {
       goBackOrHome();
-    });
-  }
-
-  // --- 4. All-Time Group Leaderboard Screen ---
-  function renderLeaderboard() {
-    const lb = state.leaderboard;
-    const rawEntries = (lb.data && lb.data.entries) || [];
-    const entries = [...rawEntries].sort((a, b) => {
-      if (lb.sortBy === 'time') {
-        return (b.total_seconds_played || 0) - (a.total_seconds_played || 0);
-      }
-      if (lb.sortBy === 'score') {
-        const scoreA = a.best_score !== null && a.best_score !== undefined ? a.best_score : a.total_games_played;
-        const scoreB = b.best_score !== null && b.best_score !== undefined ? b.best_score : b.total_games_played;
-        return (scoreB || 0) - (scoreA || 0) || (b.total_wins || 0) - (a.total_wins || 0);
-      }
-      return (
-        (b.total_wins || 0) - (a.total_wins || 0) ||
-        (b.total_games_played || 0) - (a.total_games_played || 0) ||
-        (b.total_seconds_played || 0) - (a.total_seconds_played || 0)
-      );
-    });
-
-    const gameFilters = [
-      { id: 'all', label: '🌟 همه بازی‌ها' },
-      ...state.games.filter((g) => g.status === 'live').map((g) => ({
-        id: g.id,
-        label: `${g.emoji} ${g.nameFa}`,
-      })),
-    ];
-
-    $app.innerHTML = `
-      <main class="screen">
-        <div class="row" style="justify-content: space-between;">
-          <button id="btn-lb-back" class="btn btn-secondary btn-sm">→ بازگشت</button>
-          <span style="font-weight: 800; font-size: 1.02rem;">🏆 جدول افتخارات جمع</span>
-        </div>
-
-        <section class="card" style="padding: 14px;">
-          <div class="filter-scroll" style="margin-bottom: 10px;">
-            ${gameFilters
-              .map(
-                (f) => `
-              <button type="button" class="filter-chip ${lb.game === f.id ? 'active' : ''}" data-lb-game="${f.id}">
-                ${escapeHtml(f.label)}
-              </button>`
-              )
-              .join('')}
-          </div>
-
-          <div class="seg-group">
-            <button type="button" class="seg-btn ${lb.sortBy === 'wins' ? 'active' : ''}" data-lb-sort="wins">
-              🏆 برد
-            </button>
-            <button type="button" class="seg-btn ${lb.sortBy === 'score' ? 'active' : ''}" data-lb-sort="score">
-              ⭐ ${lb.game === 'all' ? 'تعداد بازی' : 'امتیاز'}
-            </button>
-            <button type="button" class="seg-btn ${lb.sortBy === 'time' ? 'active' : ''}" data-lb-sort="time">
-              ⏱ زمان بازی
-            </button>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-title">
-            <span>📊 رتبه‌بندی دوستان</span>
-            <span style="font-size:0.76rem; color:var(--text-muted);">روی هر نفر بزن تا پروفایلش رو ببینی</span>
-          </div>
-
-          ${
-            lb.loading
-              ? '<p style="text-align:center; padding:18px; margin:0;">⏳ در حال بارگذاری...</p>'
-              : lb.error
-              ? `<p style="text-align:center; color:#fecdd3; margin:0;">${escapeHtml(lb.error)}</p>`
-              : entries.length === 0
-              ? '<p style="text-align:center; color:var(--text-muted); margin:0;">هنوز هیچ بازی گروهی ثبت نشده!</p>'
-              : entries
-                  .map((e, idx) => {
-                    const medal =
-                      idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${toFarsiDigits(idx + 1)}.`;
-                    const isMe = e.username === state.username;
-                    return `
-                      <button type="button" class="lb-row ${idx === 0 ? 'top1' : ''} ${isMe ? 'me' : ''}" data-open-user="${escapeHtml(e.username)}">
-                        <div>
-                          <div style="font-weight:800;">
-                            ${medal} <span dir="ltr">@${escapeHtml(e.username)}</span>${isMe ? ' (شما)' : ''}
-                          </div>
-                          <div class="lb-meta">
-                            ${toFarsiDigits(e.total_games_played)} بازی • نرخ برد ${toFarsiDigits(e.win_rate_pct)}٪${
-                              e.best_score !== null && e.best_score !== undefined
-                                ? ` • رکورد ${toFarsiDigits(e.best_score)}`
-                                : ''
-                            }
-                          </div>
-                        </div>
-                        <div class="lb-right">
-                          <div style="font-weight:900; color:#fde047;">🏆 ${toFarsiDigits(e.total_wins)} برد</div>
-                          <div class="lb-meta">⏱ ${formatDurationFa(e.total_seconds_played)}</div>
-                        </div>
-                      </button>
-                    `;
-                  })
-                  .join('')
-          }
-        </section>
-      </main>
-    `;
-
-    document.getElementById('btn-lb-back').addEventListener('click', () => {
-      goBackOrHome();
-    });
-
-    document.querySelectorAll('[data-lb-game]').forEach((btn) => {
-      btn.addEventListener('click', () => openLeaderboard(btn.dataset.lbGame, { replace: true }));
-    });
-
-    document.querySelectorAll('[data-lb-sort]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.leaderboard.sortBy = btn.dataset.lbSort;
-        render();
-      });
-    });
-
-    document.querySelectorAll('[data-open-user]').forEach((btn) => {
-      btn.addEventListener('click', () => openProfile(btn.dataset.openUser, 'leaderboard'));
     });
   }
 
@@ -2993,7 +2799,7 @@
       return;
     }
 
-    // Honor direct URLs (/leaderboard, /profile/<user>, /solo, /room/<code>)
+    // Honor direct URLs (/profile/<user>, /solo, /room/<code>)
     if (startRoute.type !== 'home') {
       if (startRoute.type === 'room') {
         state.autoRejoining = true;

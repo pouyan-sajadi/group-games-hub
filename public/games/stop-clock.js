@@ -54,10 +54,6 @@
       play(620, 0.08, 'sine', 0.22, 0);
       play(930, 0.12, 'sine', 0.2, 0.06);
       if (navigator.vibrate) navigator.vibrate(40);
-    } else if (kind === 'peer_hit') {
-      play(987.77, 0.085, 'triangle', 0.28, 0);
-      play(659.25, 0.14, 'sine', 0.24, 0.065);
-      if (navigator.vibrate) navigator.vibrate(25);
     } else if (kind === 'survive') {
       play(523.25, 0.1, 'sine', 0.2, 0);
       play(659.25, 0.12, 'sine', 0.2, 0.09);
@@ -224,7 +220,6 @@
         if (sc.lastPeerEventKey !== evKey) {
           sc.lastPeerEventKey = evKey;
           sc.lastPeerPingAt = Date.now();
-          playScSound(ctx, 'peer_hit');
         }
       }
     } else {
@@ -738,11 +733,13 @@
                     ? 'چند میلی‌ثانیه دیرتر'
                     : `+${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه دیرتر`;
                   if (r.eliminationReason === 'all_bust_worst') {
-                    diffText = `${baseLate} 💥 انتهای جدول — حذف!`;
+                    diffText = `${baseLate} 💥 جان سالم به در نبرد (انتهای جدول — حذف!)`;
                   } else if (isElim) {
-                    diffText = `${baseLate} 💥 حذف!`;
+                    diffText = `${baseLate} 💥 جان سالم به در نبرد — حذف!`;
+                  } else if (res.eliminationMode === 'all_bust_worst') {
+                    diffText = `${baseLate} 💥 جان سالم به در نبرد (ادامه می‌دهد)`;
                   } else {
-                    diffText = `${baseLate} 💥 (جان سالم به در برد)`;
+                    diffText = `${baseLate} 💥 جان سالم به در نبرد`;
                   }
                 }
 

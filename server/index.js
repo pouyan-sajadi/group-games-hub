@@ -84,7 +84,7 @@ const server = http.createServer(async (req, res) => {
     return sendJSON(res, 200, { category, words });
   }
 
-  // --- Member Username Auth, Profiles & Group Leaderboard APIs ---
+  // --- Member Username Auth & Profile APIs ---
   if (pathname === '/api/members/signin' && method === 'POST') {
     try {
       const body = await readJsonBody(req);
@@ -113,12 +113,6 @@ const server = http.createServer(async (req, res) => {
     } catch (_) {}
     const result = await persistence.getMemberProfile(decodedUsername);
     return sendJSON(res, result.status || (result.ok ? 200 : 404), result);
-  }
-
-  if (pathname === '/api/leaderboard' && method === 'GET') {
-    const game = parsedUrl.searchParams.get('game') || 'all';
-    const result = await persistence.getLeaderboard(game);
-    return sendJSON(res, result.status || (result.ok ? 200 : 500), result);
   }
 
   // Static files from /public

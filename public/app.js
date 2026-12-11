@@ -2,36 +2,63 @@
   const $app = document.getElementById('app');
   const $toast = document.getElementById('toast');
 
-  // --- Persistent Identity & Preferences ---
-  let playerId = sessionStorage.getItem('gg_playerId');
+  const ROOM_SESSION_KEY = 'gg_roomSession';
+  const ROOM_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
+
+  // --- Persistent Identity & Preferences (localStorage for Safari/PWA reload survival) ---
+  let playerId = localStorage.getItem('gg_playerId') || sessionStorage.getItem('gg_playerId');
   if (!playerId) {
     playerId = Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4);
-    sessionStorage.setItem('gg_playerId', playerId);
   }
+  localStorage.setItem('gg_playerId', playerId);
 
-  const savedName = localStorage.getItem('gg_name') || '';
+  const savedUsername = (localStorage.getItem('gg_username') || '').trim();
   const urlParams = new URLSearchParams(window.location.search);
   const initialRoomParam = (urlParams.get('room') || '').replace(/\D/g, '').slice(0, 5);
 
   const state = {
-    view: 'home', // 'home' | 'solo_setup' | 'solo_countdown' | 'solo_active' | 'solo_summary' | 'room'
-    name: savedName,
+    view: savedUsername ? 'home' : 'auth', // 'auth' | 'home' | 'profile' | 'leaderboard' | 'solo_setup' | 'solo_countdown' | 'solo_active' | 'solo_summary' | 'room'
+    username: savedUsername,
+    authTab: 'signin', // 'signin' | 'register'
+    authInput: '',
+    authError: '',
+    authErrorKind: null, // 'not_found' | 'taken' | null
+    authLoading: false,
     joinCode: initialRoomParam,
     categories: [],
     games: [],
     connected: false,
+    autoRejoining: false,
     ws: null,
     reconnectTimer: null,
     serverOffsetMs: 0,
     room: null,
     game: null,
     you: playerId,
+    showQr: false,
+    showGameSwitcher: false,
     invertTilt: localStorage.getItem('gg_invertTilt') === '1',
     sensorStatus: 'idle', // idle | active | unsupported | denied
     flashType: null, // 'correct' | 'pass' | null
     flashTimer: null,
     lastCountdownBeep: null,
     lastUrgentSecond: null,
+    // Profile view state
+    profile: {
+      username: '',
+      returnView: 'home',
+      loading: false,
+      error: '',
+      data: null,
+    },
+    // Leaderboard view state
+    leaderboard: {
+      game: 'all',
+      sortBy: 'wins', // 'wins' | 'score' | 'time'
+      loading: false,
+      error: '',
+      data: null,
+    },
     // Solo quick mode state
     solo: {
       category: 'food',
@@ -46,6 +73,44 @@
       lastActionAt: 0,
     },
   };
+
+  // --- Room Session Persistence (Auto-Rejoin after refresh / closing Safari) ---
+  function saveRoomSession(roomCode) {
+    if (!roomCode || !state.username) return;
+    try {
+      localStorage.setItem(
+        ROOM_SESSION_KEY,
+        JSON.stringify({
+          playerId: state.you,
+          roomCode: String(roomCode),
+          username: state.username,
+          updatedAt: Date.now(),
+        })
+      );
+    } catch (_) {}
+  }
+
+  function loadRoomSession() {
+    try {
+      const raw = localStorage.getItem(ROOM_SESSION_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.roomCode || !parsed.username || !parsed.updatedAt) return null;
+      if (Date.now() - Number(parsed.updatedAt) > ROOM_SESSION_TTL_MS) {
+        localStorage.removeItem(ROOM_SESSION_KEY);
+        return null;
+      }
+      return parsed;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function clearRoomSession() {
+    try {
+      localStorage.removeItem(ROOM_SESSION_KEY);
+    } catch (_) {}
+  }
 
   // --- Toast Helper ---
   let toastTimeout = null;
@@ -261,7 +326,7 @@
     start(callback) {
       this.stop();
       this.onAction = callback;
-      this.armed = false; // Wait until held upright or brief settle
+      this.armed = false;
       this.smoothedZ = 0;
       this.cooldownUntil = Date.now() + 550;
 
@@ -274,7 +339,6 @@
         const acc = event.accelerationIncludingGravity;
         if (!acc || typeof acc.z !== 'number') return;
 
-        // Normalize so positive = tilted DOWN toward floor (Correct), negative = tilted UP toward ceiling (Pass)
         let sign = isIOS ? 1 : -1;
         if (state.invertTilt) sign *= -1;
 
@@ -340,6 +404,14 @@
   }
 
   // --- WebSocket Connection & Auto-Reconnect ---
+  function updateConnectionIndicators() {
+    document.querySelectorAll('[data-conn-pill]').forEach((el) => {
+      el.classList.toggle('ok', state.connected);
+      el.classList.toggle('reconnecting', !state.connected);
+      el.textContent = state.connected ? '🟢 متصل' : '🟡 اتصال مجدد...';
+    });
+  }
+
   function connectWS(onOpenCallback) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       if (onOpenCallback) onOpenCallback();
@@ -356,13 +428,14 @@
 
     ws.addEventListener('open', () => {
       state.connected = true;
+      updateConnectionIndicators();
       if (onOpenCallback) {
         onOpenCallback();
       } else if (state.view === 'room' && state.room && state.room.code) {
         sendWS({
           type: 'join_room',
           code: state.room.code,
-          name: state.name,
+          username: state.username,
           playerId: state.you,
         });
       }
@@ -377,25 +450,36 @@
       }
 
       if (msg.type === 'error') {
+        if (msg.code === 'ROOM_NOT_FOUND' && state.autoRejoining) {
+          state.autoRejoining = false;
+          clearRoomSession();
+          return;
+        }
+        state.autoRejoining = false;
         showToast(msg.message || 'خطایی رخ داد');
         return;
       }
 
       if (msg.type === 'kicked') {
+        clearRoomSession();
         showToast('از اتاق خارج شدی');
-        leaveToHome();
+        leaveToHome(true);
         return;
       }
 
       if (msg.type === 'state') {
+        state.autoRejoining = false;
         const prevPhase = state.game ? state.game.phase : null;
         if (typeof msg.serverTime === 'number') {
           state.serverOffsetMs = msg.serverTime - Date.now();
         }
         state.you = msg.you || state.you;
+        localStorage.setItem('gg_playerId', state.you);
         state.room = msg.room;
         state.game = msg.game;
         state.view = 'room';
+
+        saveRoomSession(state.room.code);
 
         // Update URL with room code quietly
         const newUrl = `${location.pathname}?room=${encodeURIComponent(state.room.code)}`;
@@ -423,7 +507,6 @@
         }
 
         if (msg.lastAction && isActiveMe) {
-          // Remote action by another player: flash forehead screen, play SFX, and nudge tilt cooldown
           if (msg.lastAction.by !== state.you) {
             tilt.cooldownUntil = Math.max(tilt.cooldownUntil, Date.now() + 700);
             triggerFlash(msg.lastAction.action);
@@ -439,6 +522,7 @@
 
     ws.addEventListener('close', () => {
       state.connected = false;
+      updateConnectionIndicators();
       if (state.view === 'room' && state.room) {
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = setTimeout(() => connectWS(), 1800);
@@ -465,19 +549,147 @@
     sendWS({ type: 'word_action', action });
   }
 
-  function leaveToHome() {
+  function leaveToHome(alreadyLeft = false) {
     tilt.stop();
     releaseWakeLock();
     unlockLandscape();
     clearSoloTimers();
-    if (state.room && state.ws && state.ws.readyState === WebSocket.OPEN) {
+    clearRoomSession();
+    state.showQr = false;
+    state.showGameSwitcher = false;
+    if (!alreadyLeft && state.room && state.ws && state.ws.readyState === WebSocket.OPEN) {
       sendWS({ type: 'leave_room' });
     }
     state.room = null;
     state.game = null;
-    state.view = 'home';
+    state.view = state.username ? 'home' : 'auth';
     window.history.replaceState({}, '', location.pathname);
     render();
+  }
+
+  function signOutUser() {
+    clearRoomSession();
+    localStorage.removeItem('gg_username');
+    state.username = '';
+    state.authInput = '';
+    state.authError = '';
+    state.authErrorKind = null;
+    state.authTab = 'signin';
+    state.room = null;
+    state.game = null;
+    state.view = 'auth';
+    window.history.replaceState({}, '', location.pathname);
+    render();
+  }
+
+  // --- Member Auth, Profile & Leaderboard API Calls ---
+  async function submitAuth(modeOverride) {
+    const mode = modeOverride || state.authTab;
+    const raw = (state.authInput || '').trim();
+    if (raw.length < 2) {
+      state.authError = 'نام کاربری باید حداقل ۲ کاراکتر (حروف یا عدد) باشد.';
+      state.authErrorKind = null;
+      render();
+      return;
+    }
+
+    state.authLoading = true;
+    state.authError = '';
+    state.authErrorKind = null;
+    render();
+
+    try {
+      const endpoint = mode === 'register' ? '/api/members/register' : '/api/members/signin';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: raw }),
+      });
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.ok) {
+        state.authLoading = false;
+        state.authError = data.error || 'خطایی رخ داد. دوباره امتحان کن.';
+        if (res.status === 404) state.authErrorKind = 'not_found';
+        else if (res.status === 409) state.authErrorKind = 'taken';
+        else state.authErrorKind = null;
+        render();
+        return;
+      }
+
+      const handle = (data.member && data.member.username) || raw.toLowerCase();
+      state.username = handle;
+      state.authLoading = false;
+      state.authError = '';
+      state.authErrorKind = null;
+      localStorage.setItem('gg_username', handle);
+      state.view = 'home';
+      showToast(mode === 'register' ? `خوش اومدی @${handle}! 🎉` : `خوش برگشتی @${handle}! 👋`);
+      render();
+    } catch (_) {
+      state.authLoading = false;
+      state.authError = 'ارتباط با سرور برقرار نشد. اینترنت رو چک کن.';
+      state.authErrorKind = null;
+      render();
+    }
+  }
+
+  async function openProfile(username, returnView = 'home') {
+    const target = (username || state.username || '').trim();
+    if (!target) return;
+    state.profile = {
+      username: target,
+      returnView,
+      loading: true,
+      error: '',
+      data: null,
+    };
+    state.view = 'profile';
+    render();
+
+    try {
+      const res = await fetch(`/api/members/${encodeURIComponent(target)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        state.profile.loading = false;
+        state.profile.error = data.error || 'پروفایل پیدا نشد.';
+        render();
+        return;
+      }
+      state.profile.loading = false;
+      state.profile.data = data;
+      render();
+    } catch (_) {
+      state.profile.loading = false;
+      state.profile.error = 'خطا در دریافت اطلاعات پروفایل.';
+      render();
+    }
+  }
+
+  async function openLeaderboard(game = 'all') {
+    state.leaderboard.game = game;
+    state.leaderboard.loading = true;
+    state.leaderboard.error = '';
+    state.view = 'leaderboard';
+    render();
+
+    try {
+      const res = await fetch(`/api/leaderboard?game=${encodeURIComponent(game)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        state.leaderboard.loading = false;
+        state.leaderboard.error = data.error || 'خطا در دریافت جدول افتخارات.';
+        render();
+        return;
+      }
+      state.leaderboard.loading = false;
+      state.leaderboard.data = data;
+      render();
+    } catch (_) {
+      state.leaderboard.loading = false;
+      state.leaderboard.error = 'خطا در ارتباط با سرور.';
+      render();
+    }
   }
 
   // --- Solo Quick Mode Logic ---
@@ -584,6 +796,20 @@
   setInterval(() => {
     const nowServer = Date.now() + state.serverOffsetMs;
 
+    // Update Late-Joiner Approval countdown if visible
+    if (
+      state.view === 'room' &&
+      state.room &&
+      state.room.pendingJoinRequest &&
+      state.room.pendingJoinRequest.approverId === state.you
+    ) {
+      const ljEl = document.getElementById('late-join-countdown');
+      if (ljEl) {
+        const rem = Math.max(0, Math.ceil((state.room.pendingJoinRequest.expiresAt - nowServer) / 1000));
+        ljEl.textContent = `⏱ ${toFarsiDigits(rem)} ثانیه`;
+      }
+    }
+
     // 1. Countdown display update
     if (
       state.view === 'solo_countdown' ||
@@ -634,6 +860,25 @@
     return String(num).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
   }
 
+  /**
+   * Format total seconds played in Farsi:
+   * - Under 2 hours (< 120 min): minutes only (e.g. "۴۵ دقیقه", "۰ دقیقه", NEVER raw seconds)
+   * - 2 hours or more (>= 120 min): hours and minutes (e.g. "۲ ساعت و ۱۵ دقیقه", or "۲ ساعت")
+   */
+  function formatDurationFa(totalSeconds) {
+    const secs = Math.max(0, Number(totalSeconds) || 0);
+    const mins = Math.round(secs / 60);
+    if (mins < 120) {
+      return `${toFarsiDigits(mins)} دقیقه`;
+    }
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    if (remMins === 0) {
+      return `${toFarsiDigits(hours)} ساعت`;
+    }
+    return `${toFarsiDigits(hours)} ساعت و ${toFarsiDigits(remMins)} دقیقه`;
+  }
+
   function escapeHtml(str) {
     return String(str || '')
       .replace(/&/g, '&amp;')
@@ -652,7 +897,23 @@
     );
   }
 
-  // --- Render Views ---
+  function getGameInfo(gameType) {
+    return (
+      state.games.find((g) => g.id === gameType) || {
+        id: gameType || 'headsup',
+        nameFa: 'هدزآپ فارسی',
+        emoji: '🎯',
+      }
+    );
+  }
+
+  // --- Shared UI Primitives ---
+  function renderConnectionPill() {
+    return `<span data-conn-pill class="conn-pill ${state.connected ? 'ok' : 'reconnecting'}">${
+      state.connected ? '🟢 متصل' : '🟡 اتصال مجدد...'
+    }</span>`;
+  }
+
   function renderSensorStatus(isMultiplayer) {
     if (state.sensorStatus === 'active') {
       return '<span class="sensor-status-pill">📡 سنسور حرکتی فعال • سر به پایین: درست | سر به بالا: رد</span>';
@@ -663,9 +924,103 @@
     return `<span class="sensor-status-pill warn">📡 سنسور در دسترس نیست${isMultiplayer ? ' • دوستان می‌تونن ثبت کنن' : ''}</span>`;
   }
 
+  /**
+   * Renders late-joiner banners & approver prompt (NEVER rendered during active forehead mode).
+   */
+  function renderLateJoinOverlays() {
+    if (!state.room || !state.game || isForeheadMode()) return '';
+    if (state.game.phase === 'lobby' || state.game.phase === 'game_over') return '';
+
+    const parts = [];
+    const me = state.room.players.find((p) => p.id === state.you);
+    const pending = state.room.pendingJoinRequest;
+
+    if (me && me.waitingForNextRound) {
+      if (!state.room.supportsMidGameJoin) {
+        parts.push(`
+          <div class="late-join-banner">
+            ⏳ بازی در جریانه — از دست بعدی به بازی اضافه می‌شی!
+          </div>
+        `);
+      } else if (pending && pending.targetPlayerId === state.you) {
+        parts.push(`
+          <div class="late-join-banner">
+            ⏳ درخواست ورودت به همین دور ارسال شد — منتظر تایید...
+          </div>
+        `);
+      } else {
+        parts.push(`
+          <div class="late-join-banner">
+            👀 الان به عنوان تماشاچی می‌بینی — از دور بعدی به بازی اضافه می‌شی!
+          </div>
+        `);
+      }
+    }
+
+    if (pending && pending.approverId === state.you) {
+      const nowServer = Date.now() + state.serverOffsetMs;
+      const remSec = Math.max(0, Math.ceil((pending.expiresAt - nowServer) / 1000));
+      parts.push(`
+        <div class="late-join-prompt" role="dialog" aria-label="درخواست ورود بازیکن جدید">
+          <div class="late-join-prompt-top">
+            <span style="font-weight: 800; font-size: 0.86rem; color: #ddd6fe;">👋 بازیکن جدید وارد اتاق شد</span>
+            <span id="late-join-countdown" class="late-join-timer">⏱ ${toFarsiDigits(remSec)} ثانیه</span>
+          </div>
+          <div class="late-join-text">
+            <span dir="ltr" style="color:#fef08a;">@${escapeHtml(pending.username)}</span> الان وارد اتاق شد! همین دور وارد بازی بشه یا دور بعدی؟
+          </div>
+          ${
+            pending.escalated
+              ? '<div class="late-join-sub">⚡ میزبان پاسخ نداد — تصمیم با شماست!</div>'
+              : ''
+          }
+          <div class="late-join-actions">
+            <button id="btn-lj-current" class="btn btn-green btn-sm" style="width:100%; min-height:44px;">
+              ✅ همین دور بیاد
+            </button>
+            <button id="btn-lj-next" class="btn btn-secondary btn-sm" style="width:100%; min-height:44px;">
+              ⏭️ دور بعدی
+            </button>
+          </div>
+        </div>
+      `);
+    }
+
+    return parts.join('');
+  }
+
+  function bindLateJoinHandlers() {
+    const pending = state.room && state.room.pendingJoinRequest;
+    if (!pending || pending.approverId !== state.you) return;
+    const btnCurrent = document.getElementById('btn-lj-current');
+    const btnNext = document.getElementById('btn-lj-next');
+    if (btnCurrent) {
+      btnCurrent.addEventListener('click', () => {
+        sendWS({
+          type: 'respond_late_join',
+          targetPlayerId: pending.targetPlayerId,
+          decision: 'current',
+        });
+      });
+    }
+    if (btnNext) {
+      btnNext.addEventListener('click', () => {
+        sendWS({
+          type: 'respond_late_join',
+          targetPlayerId: pending.targetPlayerId,
+          decision: 'next',
+        });
+      });
+    }
+  }
+
+  // --- Main Render Router ---
   function render() {
     syncForeheadOrientation();
+    if (state.view === 'auth' || !state.username) return renderAuth();
     if (state.view === 'home') return renderHome();
+    if (state.view === 'profile') return renderProfile();
+    if (state.view === 'leaderboard') return renderLeaderboard();
     if (state.view === 'solo_setup') return renderSoloSetup();
     if (state.view === 'solo_countdown') return renderSoloCountdown();
     if (state.view === 'solo_active') return renderSoloActive();
@@ -674,27 +1029,144 @@
     renderHome();
   }
 
-  function renderHome() {
+  // --- 1. Single Username Sign-In / Create Screen (Zero Passwords, Zero Extra Name Field) ---
+  function renderAuth() {
+    const isRegister = state.authTab === 'register';
     $app.innerHTML = `
       <main class="screen">
         <div class="hero">
+          <div class="hero-badge">🎉 هاب بازی‌های دورهمی ۴ تا ۱۶ نفره</div>
+          <h1>هدزآپ فارسی</h1>
+          <p>بدون نیاز به رمز عبور — فقط با نام کاربریت وارد جمع دوستان شو!</p>
+        </div>
+
+        <section class="card">
+          <div class="auth-explain">
+            👤 با نام کاربری می‌تونی پروفایل، زمان بازی و امتیازاتت رو ببینی.
+          </div>
+
+          <div class="seg-group" style="margin-bottom: 14px;">
+            <button id="tab-signin" class="seg-btn ${!isRegister ? 'active' : ''}" type="button">
+              🔑 ورود با نام کاربری
+            </button>
+            <button id="tab-register" class="seg-btn ${isRegister ? 'active' : ''}" type="button">
+              ✨ ساخت نام کاربری جدید
+            </button>
+          </div>
+
+          <label class="field-label" for="auth-username-input">نام کاربری</label>
+          <input
+            id="auth-username-input"
+            class="input"
+            type="text"
+            maxlength="32"
+            autocomplete="username"
+            autocapitalize="none"
+            placeholder="مثلاً: pouyan یا سارا_۲۳"
+            value="${escapeHtml(state.authInput)}"
+          />
+
+          <div style="height: 14px"></div>
+          <button id="btn-auth-submit" class="btn ${isRegister ? 'btn-green' : 'btn-primary'}" ${
+            state.authLoading ? 'disabled' : ''
+          }>
+            ${
+              state.authLoading
+                ? '⏳ در حال بررسی...'
+                : isRegister
+                ? '✨ ساخت نام کاربری و شروع'
+                : '🔑 ورود به هاب بازی‌ها'
+            }
+          </button>
+
+          ${
+            state.authError
+              ? `
+            <div class="auth-error">
+              <div>${escapeHtml(state.authError)}</div>
+              ${
+                state.authErrorKind === 'not_found'
+                  ? '<button id="btn-quick-register" type="button" class="auth-switch-link">✨ ساخت همین نام کاربری</button>'
+                  : state.authErrorKind === 'taken'
+                  ? '<button id="btn-quick-signin" type="button" class="auth-switch-link">🔑 ورود با همین نام کاربری</button>'
+                  : ''
+              }
+            </div>
+          `
+              : ''
+          }
+        </section>
+      </main>
+    `;
+
+    const input = document.getElementById('auth-username-input');
+    input.addEventListener('input', (e) => {
+      state.authInput = e.target.value;
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitAuth();
+      }
+    });
+
+    document.getElementById('tab-signin').addEventListener('click', () => {
+      state.authTab = 'signin';
+      state.authError = '';
+      state.authErrorKind = null;
+      render();
+    });
+    document.getElementById('tab-register').addEventListener('click', () => {
+      state.authTab = 'register';
+      state.authError = '';
+      state.authErrorKind = null;
+      render();
+    });
+
+    document.getElementById('btn-auth-submit').addEventListener('click', () => submitAuth());
+
+    const quickReg = document.getElementById('btn-quick-register');
+    if (quickReg) {
+      quickReg.addEventListener('click', () => {
+        state.authTab = 'register';
+        submitAuth('register');
+      });
+    }
+    const quickSign = document.getElementById('btn-quick-signin');
+    if (quickSign) {
+      quickSign.addEventListener('click', () => {
+        state.authTab = 'signin';
+        submitAuth('signin');
+      });
+    }
+  }
+
+  // --- 2. Home Hub (Signed-In User, NO Extra Name Field) ---
+  function renderHome() {
+    $app.innerHTML = `
+      <main class="screen">
+        <div class="user-bar">
+          <div class="user-bar-top">
+            <span class="user-handle">@${escapeHtml(state.username)}</span>
+            <button id="btn-sign-out" class="btn btn-secondary btn-sm">تغییر کاربر</button>
+          </div>
+          <div class="user-bar-actions">
+            <button id="btn-my-profile" class="btn btn-secondary btn-sm" style="width:100%;">
+              👤 پروفایل من
+            </button>
+            <button id="btn-open-leaderboard" class="btn btn-secondary btn-sm" style="width:100%;">
+              🏆 جدول افتخارات
+            </button>
+          </div>
+        </div>
+
+        <div class="hero" style="padding-top: 4px;">
           <div class="hero-badge">🎉 بازی دورهمی ۴ تا ۱۶ نفره</div>
           <h1>هدزآپ فارسی</h1>
           <p>گوشی رو بذار روی پیشونیت، دوستات راهنمایی کنن و با تکون دادن سر حدس بزن!</p>
         </div>
 
         <section class="card">
-          <label class="field-label" for="player-name-input">نام شما در بازی</label>
-          <input
-            id="player-name-input"
-            class="input"
-            type="text"
-            maxlength="20"
-            placeholder="مثلاً: پویان، سارا، علی..."
-            value="${escapeHtml(state.name)}"
-          />
-
-          <div style="height: 14px"></div>
           <button id="btn-create-room" class="btn btn-primary">
             🚀 ساخت اتاق گروهی جدید
           </button>
@@ -733,50 +1205,36 @@
       </main>
     `;
 
-    const nameInput = document.getElementById('player-name-input');
     const codeInput = document.getElementById('room-code-input');
-
-    nameInput.addEventListener('input', (e) => {
-      state.name = e.target.value;
-      localStorage.setItem('gg_name', state.name.trim());
-    });
 
     codeInput.addEventListener('input', (e) => {
       state.joinCode = e.target.value.replace(/\D/g, '').slice(0, 5);
       e.target.value = state.joinCode;
     });
 
+    document.getElementById('btn-sign-out').addEventListener('click', () => signOutUser());
+    document.getElementById('btn-my-profile').addEventListener('click', () =>
+      openProfile(state.username, 'home')
+    );
+    document.getElementById('btn-open-leaderboard').addEventListener('click', () =>
+      openLeaderboard('all')
+    );
+
     document.getElementById('btn-create-room').addEventListener('click', () => {
-      const name = nameInput.value.trim();
-      if (!name) {
-        showToast('اول اسمت رو بنویس 😊');
-        nameInput.focus();
-        return;
-      }
-      state.name = name;
-      localStorage.setItem('gg_name', name);
       ensureAudio();
-      sendWS({ type: 'create_room', name, playerId: state.you });
+      sendWS({ type: 'create_room', username: state.username, playerId: state.you });
     });
 
     document.getElementById('btn-join-room').addEventListener('click', () => {
-      const name = nameInput.value.trim();
       const code = codeInput.value.trim();
-      if (!name) {
-        showToast('اول اسمت رو بنویس 😊');
-        nameInput.focus();
-        return;
-      }
       if (!code || code.length < 4) {
         showToast('کد ۴ رقمی اتاق رو وارد کن');
         codeInput.focus();
         return;
       }
-      state.name = name;
       state.joinCode = code;
-      localStorage.setItem('gg_name', name);
       ensureAudio();
-      sendWS({ type: 'join_room', code, name, playerId: state.you });
+      sendWS({ type: 'join_room', code, username: state.username, playerId: state.you });
     });
 
     document.getElementById('btn-solo-mode').addEventListener('click', () => {
@@ -817,6 +1275,249 @@
     `;
   }
 
+  // --- 3. Member Profile Screen ---
+  function renderProfile() {
+    const p = state.profile;
+    const data = p.data;
+    const member = data && data.member;
+    const perGame = (data && data.perGame) || [];
+    const recent = (data && data.recentSessions) || [];
+
+    $app.innerHTML = `
+      <main class="screen">
+        <div class="row" style="justify-content: space-between;">
+          <button id="btn-profile-back" class="btn btn-secondary btn-sm">→ بازگشت</button>
+          <span style="font-weight: 800; font-size: 1.02rem;">👤 پروفایل بازیکن</span>
+        </div>
+
+        ${
+          p.loading
+            ? '<section class="card" style="text-align:center; padding: 32px;">⏳ در حال بارگذاری پروفایل...</section>'
+            : p.error
+            ? `<section class="card" style="text-align:center; color:#fecdd3;">${escapeHtml(p.error)}</section>`
+            : member
+            ? `
+          <div class="spotlight">
+            <div style="font-size: 2rem;">👤</div>
+            <h2 dir="ltr" style="color:#fef08a;">@${escapeHtml(member.username)}</h2>
+            ${
+              data.configured === false
+                ? '<p style="margin: 6px 0 0; font-size: 0.8rem; color: #cbd5e1;">حالت لوکال (بدون دیتابیس آنلاین)</p>'
+                : ''
+            }
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-tile">
+              <div class="stat-label">⏱ زمان کل بازی</div>
+              <div class="stat-value">${formatDurationFa(member.total_seconds_played)}</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">🎮 تعداد بازی</div>
+              <div class="stat-value">${toFarsiDigits(member.total_games_played)}</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">🏆 تعداد برد</div>
+              <div class="stat-value">${toFarsiDigits(member.total_wins)}</div>
+            </div>
+            <div class="stat-tile">
+              <div class="stat-label">📈 نرخ برد</div>
+              <div class="stat-value">${toFarsiDigits(member.win_rate_pct)}٪</div>
+            </div>
+          </div>
+
+          <section class="card">
+            <div class="card-title">🕹️ آمار به تفکیک بازی</div>
+            ${
+              perGame.length === 0
+                ? '<p style="margin:0; color:var(--text-muted); font-size:0.9rem;">هنوز بازی ثبت‌شده‌ای وجود ندارد.</p>'
+                : perGame
+                    .map((g) => {
+                      const info = getGameInfo(g.game_type);
+                      return `
+                        <div class="session-row">
+                          <div>
+                            <div style="font-weight:800;">${escapeHtml(info.emoji)} ${escapeHtml(info.nameFa)}</div>
+                            <div class="lb-meta">
+                              ${toFarsiDigits(g.games_played)} بازی • ${toFarsiDigits(g.wins)} برد • بهترین امتیاز: ${toFarsiDigits(g.best_score)}
+                            </div>
+                          </div>
+                          <div class="lb-right" style="font-size:0.84rem; color:#c4b5fd; font-weight:700;">
+                            ⏱ ${formatDurationFa(g.seconds_played)}
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')
+            }
+          </section>
+
+          <section class="card">
+            <div class="card-title">📜 ۱۰ بازی اخیر</div>
+            ${
+              recent.length === 0
+                ? '<p style="margin:0; color:var(--text-muted); font-size:0.9rem;">وقتی اولین بازی گروهی تموم بشه، اینجا ثبت می‌شه!</p>'
+                : recent
+                    .map((s) => {
+                      const info = getGameInfo(s.game_type);
+                      return `
+                        <div class="session-row ${s.won ? 'won' : ''}">
+                          <div>
+                            <div style="font-weight:800; font-size:0.92rem;">
+                              ${s.won ? '🏆' : '🎮'} ${escapeHtml(info.nameFa)}
+                            </div>
+                            <div class="lb-meta">
+                              امتیاز: ${toFarsiDigits(s.score)} • ⏱ ${formatDurationFa(s.seconds_played)}
+                            </div>
+                          </div>
+                          <span class="${s.won ? 'hub-pill-live' : 'hub-pill-soon'}">
+                            ${s.won ? 'برد' : 'بازی شده'}
+                          </span>
+                        </div>
+                      `;
+                    })
+                    .join('')
+            }
+          </section>
+        `
+            : ''
+        }
+      </main>
+    `;
+
+    document.getElementById('btn-profile-back').addEventListener('click', () => {
+      state.view = p.returnView || 'home';
+      render();
+    });
+  }
+
+  // --- 4. All-Time Group Leaderboard Screen ---
+  function renderLeaderboard() {
+    const lb = state.leaderboard;
+    const rawEntries = (lb.data && lb.data.entries) || [];
+    const entries = [...rawEntries].sort((a, b) => {
+      if (lb.sortBy === 'time') {
+        return (b.total_seconds_played || 0) - (a.total_seconds_played || 0);
+      }
+      if (lb.sortBy === 'score') {
+        const scoreA = a.best_score !== null && a.best_score !== undefined ? a.best_score : a.total_games_played;
+        const scoreB = b.best_score !== null && b.best_score !== undefined ? b.best_score : b.total_games_played;
+        return (scoreB || 0) - (scoreA || 0) || (b.total_wins || 0) - (a.total_wins || 0);
+      }
+      return (
+        (b.total_wins || 0) - (a.total_wins || 0) ||
+        (b.total_games_played || 0) - (a.total_games_played || 0) ||
+        (b.total_seconds_played || 0) - (a.total_seconds_played || 0)
+      );
+    });
+
+    const gameFilters = [
+      { id: 'all', label: '🌟 همه بازی‌ها' },
+      ...state.games.filter((g) => g.status === 'live').map((g) => ({
+        id: g.id,
+        label: `${g.emoji} ${g.nameFa}`,
+      })),
+    ];
+
+    $app.innerHTML = `
+      <main class="screen">
+        <div class="row" style="justify-content: space-between;">
+          <button id="btn-lb-back" class="btn btn-secondary btn-sm">→ بازگشت</button>
+          <span style="font-weight: 800; font-size: 1.02rem;">🏆 جدول افتخارات جمع</span>
+        </div>
+
+        <section class="card" style="padding: 14px;">
+          <div class="filter-scroll" style="margin-bottom: 10px;">
+            ${gameFilters
+              .map(
+                (f) => `
+              <button type="button" class="filter-chip ${lb.game === f.id ? 'active' : ''}" data-lb-game="${f.id}">
+                ${escapeHtml(f.label)}
+              </button>`
+              )
+              .join('')}
+          </div>
+
+          <div class="seg-group">
+            <button type="button" class="seg-btn ${lb.sortBy === 'wins' ? 'active' : ''}" data-lb-sort="wins">
+              🏆 برد
+            </button>
+            <button type="button" class="seg-btn ${lb.sortBy === 'score' ? 'active' : ''}" data-lb-sort="score">
+              ⭐ ${lb.game === 'all' ? 'تعداد بازی' : 'امتیاز'}
+            </button>
+            <button type="button" class="seg-btn ${lb.sortBy === 'time' ? 'active' : ''}" data-lb-sort="time">
+              ⏱ زمان بازی
+            </button>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-title">
+            <span>📊 رتبه‌بندی دوستان</span>
+            <span style="font-size:0.76rem; color:var(--text-muted);">روی هر نفر بزن تا پروفایلش رو ببینی</span>
+          </div>
+
+          ${
+            lb.loading
+              ? '<p style="text-align:center; padding:18px; margin:0;">⏳ در حال بارگذاری...</p>'
+              : lb.error
+              ? `<p style="text-align:center; color:#fecdd3; margin:0;">${escapeHtml(lb.error)}</p>`
+              : entries.length === 0
+              ? '<p style="text-align:center; color:var(--text-muted); margin:0;">هنوز هیچ بازی گروهی ثبت نشده!</p>'
+              : entries
+                  .map((e, idx) => {
+                    const medal =
+                      idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${toFarsiDigits(idx + 1)}.`;
+                    const isMe = e.username === state.username;
+                    return `
+                      <button type="button" class="lb-row ${idx === 0 ? 'top1' : ''} ${isMe ? 'me' : ''}" data-open-user="${escapeHtml(e.username)}">
+                        <div>
+                          <div style="font-weight:800;">
+                            ${medal} <span dir="ltr">@${escapeHtml(e.username)}</span>${isMe ? ' (شما)' : ''}
+                          </div>
+                          <div class="lb-meta">
+                            ${toFarsiDigits(e.total_games_played)} بازی • نرخ برد ${toFarsiDigits(e.win_rate_pct)}٪${
+                              e.best_score !== null && e.best_score !== undefined
+                                ? ` • رکورد ${toFarsiDigits(e.best_score)}`
+                                : ''
+                            }
+                          </div>
+                        </div>
+                        <div class="lb-right">
+                          <div style="font-weight:900; color:#fde047;">🏆 ${toFarsiDigits(e.total_wins)} برد</div>
+                          <div class="lb-meta">⏱ ${formatDurationFa(e.total_seconds_played)}</div>
+                        </div>
+                      </button>
+                    `;
+                  })
+                  .join('')
+          }
+        </section>
+      </main>
+    `;
+
+    document.getElementById('btn-lb-back').addEventListener('click', () => {
+      state.view = 'home';
+      render();
+    });
+
+    document.querySelectorAll('[data-lb-game]').forEach((btn) => {
+      btn.addEventListener('click', () => openLeaderboard(btn.dataset.lbGame));
+    });
+
+    document.querySelectorAll('[data-lb-sort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.leaderboard.sortBy = btn.dataset.lbSort;
+        render();
+      });
+    });
+
+    document.querySelectorAll('[data-open-user]').forEach((btn) => {
+      btn.addEventListener('click', () => openProfile(btn.dataset.openUser, 'leaderboard'));
+    });
+  }
+
+  // --- Solo Mode Screens (100% Preserved) ---
   function renderSoloSetup() {
     const durations = [45, 60, 90, 120];
     $app.innerHTML = `
@@ -1031,12 +1732,67 @@
     if (phase === 'game_over') return renderGameOver();
   }
 
+  function renderGameSwitcherModal() {
+    if (!state.showGameSwitcher || !state.room) return '';
+    const currentType = state.room.settings.gameType || 'headsup';
+    return `
+      <div id="game-switcher-backdrop" class="modal-backdrop">
+        <div class="modal-sheet" role="dialog" aria-label="تغییر بازی">
+          <div class="card-title" style="margin-bottom: 4px;">
+            <span>🎮 انتخاب بازی برای این اتاق</span>
+            <button id="btn-close-switcher" class="btn btn-secondary btn-sm">بستن ✕</button>
+          </div>
+          ${state.games
+            .map((g) => {
+              const isLive = g.status === 'live';
+              const isSelected = g.id === currentType;
+              return `
+                <button
+                  type="button"
+                  class="game-pick-row ${isSelected ? 'active' : ''}"
+                  data-pick-game="${g.id}"
+                  ${!isLive ? 'disabled' : ''}
+                >
+                  <div class="hub-game-main">
+                    <span class="hub-game-emoji">${escapeHtml(g.emoji)}</span>
+                    <div class="hub-game-info">
+                      <div class="hub-game-title">${escapeHtml(g.nameFa)}</div>
+                      <div class="hub-game-sub">
+                        ${toFarsiDigits(g.minPlayers)} تا ${toFarsiDigits(g.maxPlayers)} نفر
+                      </div>
+                    </div>
+                  </div>
+                  ${
+                    isSelected
+                      ? '<span class="hub-pill-live">فعال ✓</span>'
+                      : isLive
+                      ? '<span class="hub-pill-live">انتخاب</span>'
+                      : '<span class="hub-pill-soon">به‌زودی</span>'
+                  }
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+  }
+
   function renderLobby() {
     const { code, players, settings, hostId } = state.room;
     const isHost = state.you === hostId;
     const me = players.find((p) => p.id === state.you);
     const bluePlayers = players.filter((p) => p.team === 'blue');
     const redPlayers = players.filter((p) => p.team === 'red');
+    const currentGame = getGameInfo(settings.gameType);
+    const inviteUrl = `${location.origin}${location.pathname}?room=${code}`;
+
+    let qrSvg = '';
+    if (state.showQr && window.QRCodeSVG) {
+      try {
+        qrSvg = window.QRCodeSVG.toSVG(inviteUrl);
+      } catch (_) {}
+    }
 
     const categoryOptions = [
       { id: 'choice', name: '✨ انتخابی در هر نوبت' },
@@ -1047,7 +1803,14 @@
       <main class="screen">
         <div class="row" style="justify-content: space-between;">
           <button id="btn-leave-room" class="btn btn-danger btn-sm">خروج</button>
-          <span style="font-weight: 800; color: #cbd5e1;">هدزآپ فارسی</span>
+          <div class="row" style="gap: 8px;">
+            ${renderConnectionPill()}
+            ${
+              isHost
+                ? '<button id="btn-open-switcher" class="btn btn-secondary btn-sm">🎮 تغییر بازی</button>'
+                : `<span style="font-weight: 800; color: #cbd5e1; font-size:0.9rem;">${escapeHtml(currentGame.emoji)} ${escapeHtml(currentGame.nameFa)}</span>`
+            }
+          </div>
         </div>
 
         <div class="room-code-box">
@@ -1055,10 +1818,28 @@
             <div class="room-code-label">کد اتاق (بده به دوستات)</div>
             <div class="room-code-value">${escapeHtml(code)}</div>
           </div>
-          <button id="btn-copy-link" class="btn btn-accent btn-sm" style="min-height: 44px;">
-            🔗 کپی لینک دعوت
-          </button>
+          <div class="room-code-actions">
+            <button id="btn-copy-link" class="btn btn-accent btn-sm" style="min-height: 38px;">
+              🔗 کپی لینک دعوت
+            </button>
+            <button id="btn-toggle-qr" class="btn btn-secondary btn-sm" style="min-height: 36px;">
+              📱 ${state.showQr ? 'بستن QR کد' : 'نمایش QR کد'}
+            </button>
+          </div>
         </div>
+
+        ${
+          state.showQr && qrSvg
+            ? `
+          <div class="qr-card">
+            <div class="qr-frame">${qrSvg}</div>
+            <div style="font-size: 0.86rem; font-weight: 700; color: #e2e8f0;">
+              دوربین گوشی رو بگیر روی کد تا مستقیم وارد اتاق ${toFarsiDigits(code)} بشی!
+            </div>
+          </div>
+        `
+            : ''
+        }
 
         <section class="card">
           <div class="card-title">
@@ -1112,7 +1893,7 @@
 
         <section class="card">
           <div class="card-title">
-            <span>⚙️ تنظیمات بازی</span>
+            <span>⚙️ تنظیمات ${escapeHtml(currentGame.nameFa)}</span>
             ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
           </div>
 
@@ -1184,18 +1965,55 @@
               </div>`
         }
       </main>
+      ${renderGameSwitcherModal()}
     `;
 
     document.getElementById('btn-leave-room').addEventListener('click', () => leaveToHome());
 
     document.getElementById('btn-copy-link').addEventListener('click', async () => {
-      const inviteUrl = `${location.origin}${location.pathname}?room=${code}`;
       try {
         await navigator.clipboard.writeText(inviteUrl);
         showToast('لینک دعوت کپی شد! بفرست تو گروه 🎉');
       } catch (_) {
         showToast(`کد اتاق: ${code}`);
       }
+    });
+
+    document.getElementById('btn-toggle-qr').addEventListener('click', () => {
+      state.showQr = !state.showQr;
+      render();
+    });
+
+    const openSwitcherBtn = document.getElementById('btn-open-switcher');
+    if (openSwitcherBtn) {
+      openSwitcherBtn.addEventListener('click', () => {
+        state.showGameSwitcher = true;
+        render();
+      });
+    }
+
+    const closeSwitcherBtn = document.getElementById('btn-close-switcher');
+    if (closeSwitcherBtn) {
+      closeSwitcherBtn.addEventListener('click', () => {
+        state.showGameSwitcher = false;
+        render();
+      });
+    }
+    const backdrop = document.getElementById('game-switcher-backdrop');
+    if (backdrop) {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) {
+          state.showGameSwitcher = false;
+          render();
+        }
+      });
+    }
+    document.querySelectorAll('[data-pick-game]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sendWS({ type: 'select_game', gameType: btn.dataset.pickGame });
+        state.showGameSwitcher = false;
+        render();
+      });
     });
 
     const switchBtn = document.getElementById('btn-switch-team');
@@ -1256,6 +2074,7 @@
       });
       document.getElementById('btn-start-game').addEventListener('click', () => {
         ensureAudio();
+        state.showQr = false;
         sendWS({ type: 'start_game' });
       });
     }
@@ -1263,11 +2082,12 @@
 
   function renderPlayerChip(p, isHost, inTeamMode) {
     const isMe = p.id === state.you;
+    const handle = p.username || p.name;
     return `
       <div class="player-chip ${p.connected ? '' : 'offline'}">
         <div class="player-name">
           <span class="dot ${p.connected ? '' : 'off'}"></span>
-          <span>${escapeHtml(p.name)}${isMe ? ' (شما)' : ''}${p.isHost ? ' 👑' : ''}</span>
+          <span><span dir="ltr">@${escapeHtml(handle)}</span>${isMe ? ' (شما)' : ''}${p.isHost ? ' 👑' : ''}</span>
         </div>
         <div class="row" style="gap:4px;">
           ${
@@ -1290,8 +2110,9 @@
     const { scores, turnIndex, totalTurns } = state.game;
     if (settings.mode === 'teams') {
       return `
-        <div style="text-align:center; font-size:0.84rem; color:var(--text-muted); font-weight:700;">
-          نوبت ${toFarsiDigits(turnIndex + 1)} از ${toFarsiDigits(totalTurns)}
+        <div class="row" style="justify-content: space-between; font-size:0.84rem; color:var(--text-muted); font-weight:700;">
+          <span>نوبت ${toFarsiDigits(turnIndex + 1)} از ${toFarsiDigits(totalTurns)}</span>
+          ${renderConnectionPill()}
         </div>
         <div class="score-strip">
           <div class="team-score-pill blue">
@@ -1306,9 +2127,9 @@
       `;
     }
     return `
-      <div class="row" style="justify-content: space-between; font-size:0.88rem; color:#cbd5e1; font-weight:700;">
-        <span>🏆 حالت آزاد</span>
-        <span>نوبت ${toFarsiDigits(turnIndex + 1)} از ${toFarsiDigits(totalTurns)}</span>
+      <div class="row" style="justify-content: space-between; font-size:0.86rem; color:#cbd5e1; font-weight:700;">
+        <span>🏆 نوبت ${toFarsiDigits(turnIndex + 1)} از ${toFarsiDigits(totalTurns)}</span>
+        ${renderConnectionPill()}
       </div>
     `;
   }
@@ -1329,10 +2150,11 @@
     $app.innerHTML = `
       <main class="screen">
         ${renderScoreHeader()}
+        ${renderLateJoinOverlays()}
 
         <div class="spotlight ${teamClass}">
           <div class="hero-badge" style="margin-bottom:6px;">${teamLabel}</div>
-          <h2>${isActiveMe ? 'نوبت خودته! 🎯' : `نوبت ${escapeHtml(g.activePlayerName)}`}</h2>
+          <h2>${isActiveMe ? 'نوبت خودته! 🎯' : `نوبت @${escapeHtml(g.activePlayerName)}`}</h2>
           <p style="margin: 6px 0 0; color: #cbd5e1; font-size: 0.94rem;">
             ${
               isActiveMe
@@ -1398,7 +2220,7 @@
         `
             : `
           <div class="card" style="text-align:center; font-weight:700; color:#fde047;">
-            ⏳ منتظریم ${escapeHtml(g.activePlayerName)} دکمه شروع رو بزنه...
+            ⏳ منتظریم @${escapeHtml(g.activePlayerName)} دکمه شروع رو بزنه...
           </div>
         `
         }
@@ -1416,6 +2238,8 @@
         }
       </main>
     `;
+
+    bindLateJoinHandlers();
 
     const invertChk = document.getElementById('chk-invert-multi');
     if (invertChk) {
@@ -1471,7 +2295,7 @@
         <div class="forehead-screen">
           <div class="forehead-top">
             <span class="pill">${g.selectedCategory.emoji} ${escapeHtml(g.selectedCategory.name)}</span>
-            <span class="pill">${escapeHtml(g.activePlayerName)}</span>
+            <span class="pill">@${escapeHtml(g.activePlayerName)}</span>
           </div>
           <div class="forehead-center">
             <div class="forehead-title">
@@ -1492,13 +2316,14 @@
     $app.innerHTML = `
       <main class="screen">
         ${renderScoreHeader()}
+        ${renderLateJoinOverlays()}
 
         <div class="spectator-countdown-card">
           <div class="pill" style="margin-bottom: 14px;">
             ${g.selectedCategory.emoji} ${escapeHtml(g.selectedCategory.name)}
           </div>
           <div style="font-size: 1.25rem; font-weight: 800; margin-bottom: 12px;">
-            آماده باشین برای راهنمایی به ${escapeHtml(g.activePlayerName)}!
+            آماده باشین برای راهنمایی به @${escapeHtml(g.activePlayerName)}!
           </div>
           <div id="live-countdown" class="countdown-num">۳</div>
           <div class="forehead-sub" style="margin-top: 14px;">
@@ -1507,6 +2332,8 @@
         </div>
       </main>
     `;
+
+    bindLateJoinHandlers();
   }
 
   function renderTurnActive() {
@@ -1550,9 +2377,10 @@
     $app.innerHTML = `
       <main class="screen">
         ${renderScoreHeader()}
+        ${renderLateJoinOverlays()}
 
         <div class="row" style="justify-content: space-between;">
-          <span class="pill">🎤 نوبت ${escapeHtml(g.activePlayerName)}</span>
+          <span class="pill">🎤 نوبت @${escapeHtml(g.activePlayerName)}</span>
           <span id="live-timer" class="pill timer-pill ${remSec <= 10 ? 'urgent' : ''}">⏱ ${toFarsiDigits(remSec)}</span>
         </div>
 
@@ -1572,7 +2400,7 @@
             : `
           <div class="spectator-word-card">
             <div style="font-size: 1.2rem; font-weight: 800;">
-              👀 به گوشی روی پیشونی ${escapeHtml(g.activePlayerName)} نگاه کن!
+              👀 به گوشی روی پیشونی @${escapeHtml(g.activePlayerName)} نگاه کن!
             </div>
             <div style="font-size: 0.88rem; color: #cbd5e1; margin-top: 8px;">
               تا الان ${toFarsiDigits(g.turnCorrectCount)} کلمه درست حدس زده!
@@ -1583,7 +2411,7 @@
 
         <section class="card" style="padding: 14px;">
           <div style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 10px; text-align: center; font-weight: 600;">
-            🎮 کنترل کمکی برای ${escapeHtml(g.activePlayerName)} (ثبت از راه دور)
+            🎮 کنترل کمکی برای @${escapeHtml(g.activePlayerName)} (ثبت از راه دور)
           </div>
           <div class="remote-controls-grid">
             <button id="btn-remote-correct" class="btn btn-green btn-remote">✅ درست!</button>
@@ -1623,6 +2451,8 @@
       </main>
     `;
 
+    bindLateJoinHandlers();
+
     document.getElementById('btn-remote-correct').addEventListener('click', () => {
       if (navigator.vibrate) navigator.vibrate(25);
       sendWS({ type: 'word_action', action: 'correct' });
@@ -1654,10 +2484,11 @@
     $app.innerHTML = `
       <main class="screen">
         ${renderScoreHeader()}
+        ${renderLateJoinOverlays()}
 
         <div class="spotlight">
           <div style="font-size: 2rem;">⏱️</div>
-          <h2>پایان نوبت ${escapeHtml(g.activePlayerName)}!</h2>
+          <h2>پایان نوبت @${escapeHtml(g.activePlayerName)}!</h2>
           <p style="margin: 6px 0 0; font-size: 1.15rem; font-weight: 800; color: #6ee7b7;">
             ${toFarsiDigits(correctCount)} درست &nbsp;•&nbsp; ${toFarsiDigits(passCount)} رد شده
           </p>
@@ -1705,6 +2536,8 @@
       </main>
     `;
 
+    bindLateJoinHandlers();
+
     const nextLog = document.querySelector('.word-log[data-summary-log="multi"]');
     if (nextLog && prevScroll) nextLog.scrollTop = prevScroll;
 
@@ -1728,6 +2561,8 @@
     const g = state.game;
     const { settings, players, hostId } = state.room;
     const isHost = state.you === hostId;
+    const activeParticipants = players.filter((p) => !p.waitingForNextRound);
+    const rankedSource = activeParticipants.length > 0 ? activeParticipants : players;
 
     let winnerTitle = 'پایان بازی!';
     let winnerSub = '';
@@ -1747,16 +2582,16 @@
       }
       winnerSub = `آبی ${toFarsiDigits(b)} — قرمز ${toFarsiDigits(r)}`;
     } else {
-      const sorted = [...players].sort(
+      const sorted = [...rankedSource].sort(
         (a, b) => (g.scores.players[b.id] || 0) - (g.scores.players[a.id] || 0)
       );
       if (sorted.length > 0) {
-        winnerTitle = `🏆 ${escapeHtml(sorted[0].name)} قهرمان شد!`;
+        winnerTitle = `🏆 @${escapeHtml(sorted[0].username || sorted[0].name)} قهرمان شد!`;
         winnerSub = `با ${toFarsiDigits(g.scores.players[sorted[0].id] || 0)} کلمه درست`;
       }
     }
 
-    const sortedPlayers = [...players].sort(
+    const sortedPlayers = [...rankedSource].sort(
       (a, b) => (g.scores.players[b.id] || 0) - (g.scores.players[a.id] || 0)
     );
 
@@ -1764,6 +2599,10 @@
 
     $app.innerHTML = `
       <main class="screen">
+        <div class="row" style="justify-content: flex-end;">
+          ${renderConnectionPill()}
+        </div>
+
         <div class="spotlight ${winnerClass}">
           <div style="font-size: 2.8rem;">🏆</div>
           <h2>${winnerTitle}</h2>
@@ -1778,7 +2617,7 @@
           <section class="card" style="text-align:center;">
             <div style="font-size: 0.86rem; color: var(--text-muted);">⭐ بهترین نوبت بازی</div>
             <div style="font-size: 1.1rem; font-weight: 900; margin-top: 4px;">
-              ${escapeHtml(bestTurn.playerName)} — ${toFarsiDigits(bestTurn.correct)} کلمه در یک نوبت!
+              @${escapeHtml(bestTurn.playerName)} — ${toFarsiDigits(bestTurn.correct)} کلمه در یک نوبت!
             </div>
           </section>
         `
@@ -1792,9 +2631,10 @@
               const pts = g.scores.players[p.id] || 0;
               const teamDot =
                 settings.mode === 'teams' ? (p.team === 'blue' ? '🔵 ' : '🔴 ') : '';
+              const handle = p.username || p.name;
               return `
                 <div class="rank-row ${idx === 0 ? 'first' : ''}">
-                  <span>${idx === 0 ? '🥇 ' : `${toFarsiDigits(idx + 1)}. `}${teamDot}${escapeHtml(p.name)}</span>
+                  <span>${idx === 0 ? '🥇 ' : `${toFarsiDigits(idx + 1)}. `}${teamDot}<span dir="ltr">@${escapeHtml(handle)}</span></span>
                   <span>${toFarsiDigits(pts)} امتیاز</span>
                 </div>
               `;
@@ -1841,7 +2681,29 @@
     } catch (_) {
       state.games = [];
     }
+
     render();
+
+    // Seamless Auto-Rejoin after Safari refresh / reopen (4h TTL)
+    if (state.username) {
+      const savedSession = loadRoomSession();
+      const targetCode =
+        savedSession &&
+        savedSession.username === state.username &&
+        (!initialRoomParam || initialRoomParam === savedSession.roomCode)
+          ? savedSession.roomCode
+          : null;
+
+      if (targetCode) {
+        state.autoRejoining = true;
+        sendWS({
+          type: 'join_room',
+          code: targetCode,
+          username: state.username,
+          playerId: savedSession.playerId || state.you,
+        });
+      }
+    }
   }
 
   init();

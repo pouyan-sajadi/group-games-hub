@@ -62,6 +62,13 @@ class HeadsUpGame {
     this.usedWords.clear();
     this.allTurnsLog = [];
     this.gameStartedAt = Date.now();
+    if (typeof this.room.clearPendingLateJoins === 'function') {
+      this.room.clearPendingLateJoins();
+    }
+    for (const p of players) {
+      p.waitingForNextRound = false;
+      p.joinedGameAt = this.gameStartedAt;
+    }
 
     // Build turn queue
     const rounds = Math.max(1, Math.min(3, Number(settings.roundsPerPlayer) || 1));
@@ -117,6 +124,9 @@ class HeadsUpGame {
       this.phase = 'game_over';
       this.currentWord = null;
       this.turnHistory = [];
+      if (typeof this.room.clearPendingLateJoins === 'function') {
+        this.room.clearPendingLateJoins();
+      }
       this._emitGameComplete();
       this.broadcast();
       return;
@@ -140,7 +150,7 @@ class HeadsUpGame {
     const startedAt = this.gameStartedAt || endedAt;
     const durationSeconds = Math.max(0, Math.round((endedAt - startedAt) / 1000));
     const mode = this.room.settings.mode || 'teams';
-    const players = this.room.getActivePlayers();
+    const players = this.room.getActivePlayers().filter((p) => !p.waitingForNextRound);
 
     let winnerSummary = { mode };
     const winnerPlayerIds = new Set();
@@ -162,7 +172,7 @@ class HeadsUpGame {
       winnerSummary = {
         mode,
         topScore,
-        winnerNames: winners.map((w) => w.name),
+        winnerNames: winners.map((w) => w.username || w.name),
       };
     }
 
@@ -177,14 +187,17 @@ class HeadsUpGame {
 
     const participants = players.map((p) => {
       const stats = turnsByPlayer.get(p.id) || { turns: 0, correct: 0, passed: 0 };
+      const playerStart = p.joinedGameAt || startedAt;
+      const playerSeconds = Math.max(0, Math.round((endedAt - playerStart) / 1000));
+      const handle = p.username || p.name;
       return {
         playerId: p.id,
-        username: p.name,
-        displayName: p.name,
+        username: handle,
+        displayName: handle,
         team: mode === 'teams' ? p.team : null,
         score: this.scores.players[p.id] || 0,
         won: winnerPlayerIds.has(p.id),
-        secondsPlayed: durationSeconds,
+        secondsPlayed: playerSeconds,
         metrics: {
           turnsPlayed: stats.turns,
           wordsCorrect: stats.correct,
@@ -382,9 +395,32 @@ class HeadsUpGame {
     this._prepareTurn();
   }
 
+  addLateJoiner(playerId) {
+    if (this.phase === 'lobby' || this.phase === 'game_over') return;
+    if (!this.room.players.has(playerId)) return;
+
+    if (this.scores.players[playerId] === undefined) {
+      this.scores.players[playerId] = 0;
+    }
+
+    // Append cleanly to the end of the turn queue without disrupting the active turn
+    const remainingQueue = this.turnQueue.slice(this.turnIndex);
+    if (!remainingQueue.includes(playerId)) {
+      this.turnQueue.push(playerId);
+    }
+
+    this.broadcast();
+  }
+
   returnToLobby(playerId) {
     if (playerId !== this.room.hostId) return;
     this.clearTimers();
+    if (typeof this.room.clearPendingLateJoins === 'function') {
+      this.room.clearPendingLateJoins();
+    }
+    for (const p of this.room.getActivePlayers()) {
+      p.waitingForNextRound = false;
+    }
     this.phase = 'lobby';
     this.currentWord = null;
     this.turnHistory = [];

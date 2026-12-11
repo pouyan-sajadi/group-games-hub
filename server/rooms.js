@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const { createGameInstance, isPlayableGame } = require('./games/registry');
+const { createGameInstance, isPlayableGame, supportsMidGameJoin } = require('./games/registry');
 const persistence = require('./platform/persistence');
 
 const rooms = new Map();
@@ -24,6 +24,12 @@ class Room {
     this.lastActivityAt = Date.now();
     this.players = new Map();
     this.sockets = new Map(); // playerId -> wsClient
+
+    // Cross-game late-joiner approval state
+    this.lateJoinTimeoutMs = 20000;
+    this.pendingJoinRequest = null; // { targetPlayerId, username, approverId, expiresAt, escalated }
+    this.lateJoinQueue = []; // targetPlayerId[]
+    this.lateJoinTimer = null;
 
     this.settings = {
       gameType: 'headsup',
@@ -51,6 +57,170 @@ class Room {
     );
   }
 
+  _clearLateJoinTimer() {
+    if (this.lateJoinTimer) {
+      clearTimeout(this.lateJoinTimer);
+      this.lateJoinTimer = null;
+    }
+  }
+
+  clearPendingLateJoins() {
+    this._clearLateJoinTimer();
+    this.pendingJoinRequest = null;
+    this.lateJoinQueue = [];
+  }
+
+  _getCurrentActivePlayerId() {
+    if (this.game && typeof this.game.getCurrentPlayerId === 'function') {
+      return this.game.getCurrentPlayerId();
+    }
+    return null;
+  }
+
+  _pickRandomFallbackApprover(excludeIds = new Set()) {
+    const activePlayerId = this._getCurrentActivePlayerId();
+    const connected = this.getActivePlayers().filter(
+      (p) => p.connected && !excludeIds.has(p.id) && !p.waitingForNextRound
+    );
+    if (connected.length === 0) return null;
+
+    // Prefer a connected player who is NOT currently holding the phone on their forehead
+    const nonActive = connected.filter((p) => p.id !== activePlayerId);
+    const pool = nonActive.length > 0 ? nonActive : connected;
+    const idx = Math.floor(Math.random() * pool.length);
+    return pool[idx];
+  }
+
+  _enqueueLateJoin(targetPlayerId) {
+    if (
+      this.pendingJoinRequest &&
+      this.pendingJoinRequest.targetPlayerId === targetPlayerId
+    ) {
+      return;
+    }
+    if (!this.lateJoinQueue.includes(targetPlayerId)) {
+      this.lateJoinQueue.push(targetPlayerId);
+    }
+    if (!this.pendingJoinRequest) {
+      this._activateNextLateJoin();
+    }
+  }
+
+  _activateNextLateJoin() {
+    this._clearLateJoinTimer();
+    this.pendingJoinRequest = null;
+
+    if (!this.game || this.game.phase === 'lobby' || this.game.phase === 'game_over') {
+      this.lateJoinQueue = [];
+      return;
+    }
+
+    while (this.lateJoinQueue.length > 0) {
+      const targetPlayerId = this.lateJoinQueue.shift();
+      const target = this.players.get(targetPlayerId);
+      if (!target || !target.waitingForNextRound) continue;
+
+      const host = this.players.get(this.hostId);
+      let approverId = null;
+      let escalated = false;
+
+      if (host && host.connected && host.id !== targetPlayerId) {
+        approverId = host.id;
+        escalated = false;
+      } else {
+        const fallback = this._pickRandomFallbackApprover(new Set([targetPlayerId, this.hostId]));
+        if (fallback) {
+          approverId = fallback.id;
+          escalated = true;
+        }
+      }
+
+      if (!approverId) {
+        // Nobody connected to approve; safely keep waiting for next round
+        continue;
+      }
+
+      this.pendingJoinRequest = {
+        targetPlayerId,
+        username: target.username,
+        approverId,
+        expiresAt: Date.now() + this.lateJoinTimeoutMs,
+        escalated,
+      };
+      this._scheduleLateJoinTimeout();
+      return;
+    }
+  }
+
+  _scheduleLateJoinTimeout() {
+    this._clearLateJoinTimer();
+    if (!this.pendingJoinRequest) return;
+
+    this.lateJoinTimer = setTimeout(() => {
+      this._handleLateJoinTimeout();
+    }, this.lateJoinTimeoutMs);
+  }
+
+  _handleLateJoinTimeout() {
+    this._clearLateJoinTimer();
+    const req = this.pendingJoinRequest;
+    if (!req) return;
+
+    if (!this.game || this.game.phase === 'lobby' || this.game.phase === 'game_over') {
+      this.clearPendingLateJoins();
+      this.broadcastState();
+      return;
+    }
+
+    if (!req.escalated) {
+      const exclude = new Set([req.targetPlayerId, req.approverId, this.hostId]);
+      const nextApprover = this._pickRandomFallbackApprover(exclude);
+      if (nextApprover) {
+        req.approverId = nextApprover.id;
+        req.escalated = true;
+        req.expiresAt = Date.now() + this.lateJoinTimeoutMs;
+        this._scheduleLateJoinTimeout();
+        this.broadcastState();
+        return;
+      }
+    }
+
+    // No other eligible approver OR escalated approver also timed out -> safely wait for next round
+    this.pendingJoinRequest = null;
+    this._activateNextLateJoin();
+    this.broadcastState();
+  }
+
+  respondToLateJoin(requesterId, targetPlayerId, decision) {
+    const req = this.pendingJoinRequest;
+    if (!req) return;
+    if (req.targetPlayerId !== targetPlayerId) return;
+    if (requesterId !== req.approverId) return;
+    if (decision !== 'current' && decision !== 'next') return;
+
+    this._clearLateJoinTimer();
+    this.pendingJoinRequest = null;
+
+    const target = this.players.get(targetPlayerId);
+    const inActiveGame = this.game && this.game.phase !== 'lobby' && this.game.phase !== 'game_over';
+
+    if (decision === 'current' && target && inActiveGame) {
+      target.waitingForNextRound = false;
+      target.joinedGameAt = Date.now();
+      this._activateNextLateJoin();
+      if (typeof this.game.addLateJoiner === 'function') {
+        this.game.addLateJoiner(targetPlayerId);
+        return; // addLateJoiner broadcasts
+      }
+    } else {
+      // 'next' -> stays waitingForNextRound = true
+      this._activateNextLateJoin();
+    }
+
+    this.touch();
+    this.broadcastState();
+  }
+
   switchGame(requesterId, gameType) {
     if (requesterId !== this.hostId) return { error: 'فقط میزبان می‌تواند بازی را تغییر دهد.' };
     if (this.game && this.game.phase !== 'lobby') {
@@ -61,6 +231,7 @@ class Room {
     }
     if (this.settings.gameType === gameType) return { ok: true };
 
+    this.clearPendingLateJoins();
     if (this.game && typeof this.game.clearTimers === 'function') {
       this.game.clearTimers();
     }
@@ -79,17 +250,21 @@ class Room {
     return Array.from(this.players.values());
   }
 
-  addOrReconnectPlayer(playerId, name, wsClient) {
+  addOrReconnectPlayer(playerId, rawUsername, wsClient) {
     this.touch();
-    const cleanName = String(name || '').trim().slice(0, 20) || 'بازیکن';
+    const cleanUsername = persistence.normalizeUsername(rawUsername);
 
+    // Reconnecting existing player in this room
     if (playerId && this.players.has(playerId)) {
       const existing = this.players.get(playerId);
       existing.connected = true;
-      if (cleanName) existing.name = cleanName;
+      if (rawUsername && persistence.cleanUsernameInput(rawUsername)) {
+        existing.username = cleanUsername;
+        existing.name = cleanUsername;
+      }
       this.sockets.set(playerId, wsClient);
       Promise.resolve(
-        persistence.touchMember({ username: existing.name, displayName: existing.name })
+        persistence.touchMember({ username: existing.username, displayName: existing.username })
       ).catch(() => {});
       this.broadcastState();
       return existing;
@@ -101,12 +276,19 @@ class Room {
     const redCount = all.filter((p) => p.team === 'red').length;
     const team = blueCount <= redCount ? 'blue' : 'red';
 
+    const isMidGame = Boolean(
+      this.game && this.game.phase !== 'lobby' && this.game.phase !== 'game_over'
+    );
+
     const newPlayer = {
       id: playerId || generatePlayerId(),
-      name: cleanName,
+      username: cleanUsername,
+      name: cleanUsername,
       team,
       connected: true,
       joinedAt: Date.now(),
+      joinedGameAt: isMidGame ? null : Date.now(),
+      waitingForNextRound: isMidGame,
     };
     this.players.set(newPlayer.id, newPlayer);
     this.sockets.set(newPlayer.id, wsClient);
@@ -115,8 +297,12 @@ class Room {
       this.hostId = newPlayer.id;
     }
 
+    if (isMidGame && supportsMidGameJoin(this.settings.gameType)) {
+      this._enqueueLateJoin(newPlayer.id);
+    }
+
     Promise.resolve(
-      persistence.touchMember({ username: newPlayer.name, displayName: newPlayer.name })
+      persistence.touchMember({ username: newPlayer.username, displayName: newPlayer.username })
     ).catch(() => {});
     this.broadcastState();
     return newPlayer;
@@ -130,12 +316,18 @@ class Room {
       p.connected = false;
     }
 
-    // If in lobby and host disconnected, reassign host to another connected player
+    // Reassign host if host disconnected
     if (this.hostId === playerId) {
       const nextConnected = this.getActivePlayers().find((pl) => pl.connected && pl.id !== playerId);
       if (nextConnected) {
         this.hostId = nextConnected.id;
       }
+    }
+
+    // If the pending approver just disconnected, escalate immediately
+    if (this.pendingJoinRequest && this.pendingJoinRequest.approverId === playerId) {
+      this._handleLateJoinTimeout();
+      return;
     }
 
     this.broadcastState();
@@ -154,7 +346,16 @@ class Room {
     }
     this.players.delete(targetId);
 
+    // Clean up any late-join queue references for removed player
+    this.lateJoinQueue = this.lateJoinQueue.filter((id) => id !== targetId);
+    if (this.pendingJoinRequest && this.pendingJoinRequest.targetPlayerId === targetId) {
+      this._activateNextLateJoin();
+    } else if (this.pendingJoinRequest && this.pendingJoinRequest.approverId === targetId) {
+      this._handleLateJoinTimeout();
+    }
+
     if (this.players.size === 0) {
+      this.clearPendingLateJoins();
       this.game.clearTimers();
       rooms.delete(this.code);
       return;
@@ -181,7 +382,6 @@ class Room {
 
   balanceTeams() {
     const list = this.getActivePlayers();
-    // Shuffle for fairness
     for (let i = list.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [list[i], list[j]] = [list[j], list[i]];
@@ -223,11 +423,23 @@ class Room {
     const serverTime = Date.now();
     const playersList = this.getActivePlayers().map((p) => ({
       id: p.id,
-      name: p.name,
+      username: p.username,
+      name: p.username,
       team: p.team,
       connected: p.connected,
       isHost: p.id === this.hostId,
+      waitingForNextRound: Boolean(p.waitingForNextRound),
     }));
+
+    const pendingJoin = this.pendingJoinRequest
+      ? {
+          targetPlayerId: this.pendingJoinRequest.targetPlayerId,
+          username: this.pendingJoinRequest.username,
+          approverId: this.pendingJoinRequest.approverId,
+          expiresAt: this.pendingJoinRequest.expiresAt,
+          escalated: Boolean(this.pendingJoinRequest.escalated),
+        }
+      : null;
 
     for (const [playerId, wsClient] of this.sockets.entries()) {
       wsClient.sendJSON({
@@ -238,6 +450,8 @@ class Room {
           code: this.code,
           hostId: this.hostId,
           settings: this.settings,
+          supportsMidGameJoin: supportsMidGameJoin(this.settings.gameType),
+          pendingJoinRequest: pendingJoin,
           players: playersList,
         },
         game: this.game.getStateForPlayer(playerId),
@@ -247,21 +461,24 @@ class Room {
   }
 }
 
-function createRoom(hostName, playerId, wsClient) {
+function createRoom(rawUsername, playerId, wsClient) {
   const code = generateRoomCode();
-  const cleanName = String(hostName || '').trim().slice(0, 20) || 'میزبان';
+  const cleanUsername = persistence.normalizeUsername(rawUsername);
   const hostPlayer = {
     id: playerId || generatePlayerId(),
-    name: cleanName,
+    username: cleanUsername,
+    name: cleanUsername,
     team: 'blue',
     connected: true,
     joinedAt: Date.now(),
+    joinedGameAt: Date.now(),
+    waitingForNextRound: false,
   };
   const room = new Room(code, hostPlayer);
   room.sockets.set(hostPlayer.id, wsClient);
   rooms.set(code, room);
   Promise.resolve(
-    persistence.touchMember({ username: hostPlayer.name, displayName: hostPlayer.name })
+    persistence.touchMember({ username: hostPlayer.username, displayName: hostPlayer.username })
   ).catch(() => {});
   room.broadcastState();
   return { room, player: hostPlayer };
@@ -272,17 +489,20 @@ function getRoom(code) {
 }
 
 // Clean up idle rooms older than 4 hours
-setInterval(() => {
+const cleanupInterval = setInterval(() => {
   const cutoff = Date.now() - 4 * 60 * 60 * 1000;
   for (const [code, room] of rooms.entries()) {
     if (room.lastActivityAt < cutoff && room.sockets.size === 0) {
+      room.clearPendingLateJoins();
       room.game.clearTimers();
       rooms.delete(code);
     }
   }
 }, 15 * 60 * 1000);
+if (cleanupInterval.unref) cleanupInterval.unref();
 
 module.exports = {
+  Room,
   createRoom,
   getRoom,
   rooms,

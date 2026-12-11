@@ -22,15 +22,45 @@ const MIME_TYPES = {
 };
 
 function sendJSON(res, status, data) {
-  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
   res.end(JSON.stringify(data));
 }
 
-const server = http.createServer((req, res) => {
+function readJsonBody(req, maxBytes = 16384) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('PAYLOAD_TOO_LARGE'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) return resolve({});
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolve(text ? JSON.parse(text) : {});
+      } catch (_) {
+        reject(new Error('INVALID_JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   const pathname = parsedUrl.pathname;
+  const method = (req.method || 'GET').toUpperCase();
 
-  if (pathname === '/api/health') {
+  if (pathname === '/api/health' && method === 'GET') {
     const games = getGameCatalog();
     return sendJSON(res, 200, {
       ok: true,
@@ -40,18 +70,55 @@ const server = http.createServer((req, res) => {
     });
   }
 
-  if (pathname === '/api/games') {
+  if (pathname === '/api/games' && method === 'GET') {
     return sendJSON(res, 200, { games: getGameCatalog() });
   }
 
-  if (pathname === '/api/categories') {
+  if (pathname === '/api/categories' && method === 'GET') {
     return sendJSON(res, 200, { categories: getCategoryList() });
   }
 
-  if (pathname === '/api/words') {
+  if (pathname === '/api/words' && method === 'GET') {
     const category = parsedUrl.searchParams.get('category') || 'mix';
     const words = getWordsForCategory(category);
     return sendJSON(res, 200, { category, words });
+  }
+
+  // --- Member Username Auth, Profiles & Group Leaderboard APIs ---
+  if (pathname === '/api/members/signin' && method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const result = await persistence.signInMember(body.username);
+      return sendJSON(res, result.status || (result.ok ? 200 : 400), result);
+    } catch (err) {
+      return sendJSON(res, 400, { ok: false, error: 'درخواست نامعتبر است.' });
+    }
+  }
+
+  if (pathname === '/api/members/register' && method === 'POST') {
+    try {
+      const body = await readJsonBody(req);
+      const result = await persistence.registerMember(body.username);
+      return sendJSON(res, result.status || (result.ok ? 201 : 400), result);
+    } catch (err) {
+      return sendJSON(res, 400, { ok: false, error: 'درخواست نامعتبر است.' });
+    }
+  }
+
+  if (pathname.startsWith('/api/members/') && method === 'GET') {
+    const rawSegment = pathname.slice('/api/members/'.length);
+    let decodedUsername = rawSegment;
+    try {
+      decodedUsername = decodeURIComponent(rawSegment);
+    } catch (_) {}
+    const result = await persistence.getMemberProfile(decodedUsername);
+    return sendJSON(res, result.status || (result.ok ? 200 : 404), result);
+  }
+
+  if (pathname === '/api/leaderboard' && method === 'GET') {
+    const game = parsedUrl.searchParams.get('game') || 'all';
+    const result = await persistence.getLeaderboard(game);
+    return sendJSON(res, result.status || (result.ok ? 200 : 500), result);
   }
 
   // Static files from /public
@@ -107,7 +174,7 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
       if (currentRoom && currentPlayerId) {
         currentRoom.disconnectPlayer(currentPlayerId, wsClient);
       }
-      const { room, player } = createRoom(msg.name, msg.playerId, wsClient);
+      const { room, player } = createRoom(msg.username || msg.name, msg.playerId, wsClient);
       currentRoom = room;
       currentPlayerId = player.id;
       return;
@@ -117,13 +184,17 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
       const code = String(msg.code || '').trim();
       const room = getRoom(code);
       if (!room) {
-        wsClient.sendJSON({ type: 'error', message: 'اتاقی با این کد پیدا نشد!' });
+        wsClient.sendJSON({
+          type: 'error',
+          code: 'ROOM_NOT_FOUND',
+          message: 'اتاقی با این کد پیدا نشد!',
+        });
         return;
       }
       if (currentRoom && currentPlayerId && currentRoom.code !== room.code) {
         currentRoom.disconnectPlayer(currentPlayerId, wsClient);
       }
-      const player = room.addOrReconnectPlayer(msg.playerId, msg.name, wsClient);
+      const player = room.addOrReconnectPlayer(msg.playerId, msg.username || msg.name, wsClient);
       currentRoom = room;
       currentPlayerId = player.id;
       return;
@@ -159,6 +230,9 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
         }
         break;
       }
+      case 'respond_late_join':
+        currentRoom.respondToLateJoin(currentPlayerId, msg.targetPlayerId, msg.decision);
+        break;
       case 'start_game':
         if (currentPlayerId === currentRoom.hostId) {
           const result = currentRoom.game.startGame();
@@ -212,8 +286,12 @@ function getLocalIP() {
   return 'localhost';
 }
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n🎉 Group Games Server (هدزآپ فارسی) running!`);
-  console.log(`   Local:   http://localhost:${PORT}`);
-  console.log(`   Network: http://${getLocalIP()}:${PORT}\n`);
-});
+if (require.main === module) {
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`\n🎉 Group Games Server (هدزآپ فارسی) running!`);
+    console.log(`   Local:   http://localhost:${PORT}`);
+    console.log(`   Network: http://${getLocalIP()}:${PORT}\n`);
+  });
+}
+
+module.exports = { server };

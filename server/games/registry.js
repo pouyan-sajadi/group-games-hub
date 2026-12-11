@@ -15,6 +15,7 @@ const GAME_REGISTRY = [
     minPlayers: 2,
     maxPlayers: 16,
     status: 'live',
+    supportsMidGameJoin: true,
     descriptionFa: 'گوشی رو بذار روی پیشونیت و با راهنمایی دوستات و تکون دادن سر کلمه‌های فارسی رو حدس بزن!',
     create: (room, broadcastFn, hooks) => new HeadsUpGame(room, broadcastFn, hooks),
   },
@@ -27,6 +28,7 @@ const GAME_REGISTRY = [
     minPlayers: 4,
     maxPlayers: 16,
     status: 'planned',
+    supportsMidGameJoin: true,
     descriptionFa: 'سوالات و چالش‌های جالب برای تقسیم جمع به دو نیمه دقیقاً ۵۰-۵۰ بدون هماهنگی قبلی!',
     create: null,
   },
@@ -39,6 +41,7 @@ const GAME_REGISTRY = [
     minPlayers: 4,
     maxPlayers: 12,
     status: 'planned',
+    supportsMidGameJoin: false,
     descriptionFa: 'با سوال‌های بله/خیر کلمه مخفی رو پیدا کن، ولی حواست باشه نفوذی یا گرگینه بینتونه!',
     create: null,
   },
@@ -51,6 +54,7 @@ const GAME_REGISTRY = [
     minPlayers: 4,
     maxPlayers: 10,
     status: 'planned',
+    supportsMidGameJoin: true,
     descriptionFa: 'همه دستور مخفی می‌گیرن جز یک نفر! کی داره الکی ادای بقیه رو درمیاره؟',
     create: null,
   },
@@ -63,6 +67,7 @@ const GAME_REGISTRY = [
     minPlayers: 4,
     maxPlayers: 16,
     status: 'planned',
+    supportsMidGameJoin: true,
     descriptionFa: 'اعتماد یا خیانت؟ تو صندوق مشترک سرمایه‌گذاری کن و در فینال گلدن بالز تصمیم سرنوشت‌ساز بگیر!',
     create: null,
   },
@@ -75,6 +80,7 @@ const GAME_REGISTRY = [
     minPlayers: 4,
     maxPlayers: 16,
     status: 'planned',
+    supportsMidGameJoin: true,
     descriptionFa: 'مینی‌گیم‌های نظریه بازی، حراج، مزایده و استراتژی جمعی برای ذهن‌های تیز!',
     create: null,
   },
@@ -87,6 +93,7 @@ const GAME_REGISTRY = [
     minPlayers: 5,
     maxPlayers: 10,
     status: 'planned',
+    supportsMidGameJoin: false,
     descriptionFa: 'نسخه موبایلی و سریع بازی نقش‌مخفی آوالون با رای‌گیری، ماموریت و نقش‌های کلاسیک!',
     create: null,
   },
@@ -104,6 +111,7 @@ function serializeGameMeta(entry) {
     minPlayers: entry.minPlayers,
     maxPlayers: entry.maxPlayers,
     status: entry.status,
+    supportsMidGameJoin: Boolean(entry.supportsMidGameJoin),
     descriptionFa: entry.descriptionFa,
   };
 }
@@ -122,6 +130,11 @@ function isPlayableGame(gameId) {
   return Boolean(entry && entry.status === 'live' && typeof entry.create === 'function');
 }
 
+function supportsMidGameJoin(gameId) {
+  const entry = REGISTRY_MAP.get(gameId);
+  return Boolean(entry && entry.supportsMidGameJoin);
+}
+
 function createGameInstance(gameType, room, broadcastFn, hooks = {}) {
   const entry = REGISTRY_MAP.get(gameType);
   if (entry && entry.status === 'live' && typeof entry.create === 'function') {
@@ -136,5 +149,6 @@ module.exports = {
   getGameCatalog,
   getGameMeta,
   isPlayableGame,
+  supportsMidGameJoin,
   createGameInstance,
 };

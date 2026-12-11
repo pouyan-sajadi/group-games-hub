@@ -174,7 +174,12 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
       if (currentRoom && currentPlayerId) {
         currentRoom.disconnectPlayer(currentPlayerId, wsClient);
       }
-      const { room, player } = createRoom(msg.username || msg.name, msg.playerId, wsClient);
+      const { room, player } = createRoom(
+        msg.username || msg.name,
+        msg.playerId,
+        wsClient,
+        msg.gameType
+      );
       currentRoom = room;
       currentPlayerId = player.id;
       return;
@@ -261,6 +266,43 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
         break;
       case 'back_to_lobby':
         currentRoom.game.returnToLobby(currentPlayerId);
+        break;
+      // --- Stop Clock (ساعت مخفی) actions ---
+      case 'sc_set_target':
+        if (typeof currentRoom.game.setTargetSeconds === 'function') {
+          const res = currentRoom.game.setTargetSeconds(currentPlayerId, msg.seconds);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'sc_ready':
+        if (typeof currentRoom.game.toggleReady === 'function') {
+          currentRoom.game.toggleReady(currentPlayerId);
+        }
+        break;
+      case 'sc_force_start':
+        if (typeof currentRoom.game.forceStartRound === 'function') {
+          const res = currentRoom.game.forceStartRound(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'sc_hit':
+        if (typeof currentRoom.game.recordHit === 'function') {
+          currentRoom.game.recordHit(currentPlayerId, msg.clientElapsedMs);
+        }
+        break;
+      case 'sc_next_round':
+        if (typeof currentRoom.game.nextRound === 'function') {
+          currentRoom.game.nextRound(currentPlayerId);
+        }
+        break;
+      case 'sc_finish_game':
+        if (typeof currentRoom.game.finishGame === 'function') {
+          currentRoom.game.finishGame(currentPlayerId);
+        }
         break;
       default:
         break;

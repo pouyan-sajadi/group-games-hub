@@ -17,7 +17,7 @@ function generatePlayerId() {
 }
 
 class Room {
-  constructor(code, hostPlayer) {
+  constructor(code, hostPlayer, initialGameType = 'headsup') {
     this.code = code;
     this.hostId = hostPlayer.id;
     this.createdAt = Date.now();
@@ -31,8 +31,10 @@ class Room {
     this.lateJoinQueue = []; // targetPlayerId[]
     this.lateJoinTimer = null;
 
+    const resolvedGameType = isPlayableGame(initialGameType) ? initialGameType : 'headsup';
+
     this.settings = {
-      gameType: 'headsup',
+      gameType: resolvedGameType,
       mode: 'teams', // 'teams' | 'ffa'
       turnDuration: 60,
       roundsPerPlayer: 1,
@@ -367,6 +369,10 @@ class Room {
       this.hostId = next.id;
     }
 
+    if (this.game && typeof this.game.onPlayerRemoved === 'function') {
+      this.game.onPlayerRemoved(targetId);
+    }
+
     this.broadcastState();
   }
 
@@ -461,7 +467,7 @@ class Room {
   }
 }
 
-function createRoom(rawUsername, playerId, wsClient) {
+function createRoom(rawUsername, playerId, wsClient, gameType = 'headsup') {
   const code = generateRoomCode();
   const cleanUsername = persistence.normalizeUsername(rawUsername);
   const hostPlayer = {
@@ -474,7 +480,7 @@ function createRoom(rawUsername, playerId, wsClient) {
     joinedGameAt: Date.now(),
     waitingForNextRound: false,
   };
-  const room = new Room(code, hostPlayer);
+  const room = new Room(code, hostPlayer, gameType);
   room.sockets.set(hostPlayer.id, wsClient);
   rooms.set(code, room);
   Promise.resolve(

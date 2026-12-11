@@ -78,6 +78,7 @@
     authErrorKind: null, // 'not_found' | 'taken' | null
     authLoading: false,
     joinCode: initialRoomParam,
+    selectedHomeGame: 'headsup',
     categories: [],
     games: [],
     connected: false,
@@ -564,6 +565,10 @@
           sfx.timeUp();
         }
 
+        if (window.StopClockUI && typeof window.StopClockUI.onStateUpdate === 'function') {
+          window.StopClockUI.onStateUpdate(prevPhase, state, getStopClockCtx());
+        }
+
         if (msg.lastAction && isActiveMe) {
           if (msg.lastAction.by !== state.you) {
             tilt.cooldownUntil = Math.max(tilt.cooldownUntil, Date.now() + 700);
@@ -612,6 +617,9 @@
     releaseWakeLock();
     unlockLandscape();
     clearSoloTimers();
+    if (window.StopClockUI && typeof window.StopClockUI.cleanup === 'function') {
+      window.StopClockUI.cleanup();
+    }
     clearRoomSession();
     state.showQr = false;
     state.showGameSwitcher = false;
@@ -924,6 +932,18 @@
 
   // --- Keyboard shortcuts for easy desktop testing ---
   window.addEventListener('keydown', (e) => {
+    if (
+      state.view === 'room' &&
+      state.room &&
+      state.room.settings &&
+      state.room.settings.gameType === 'stop-clock' &&
+      window.StopClockUI &&
+      typeof window.StopClockUI.onKeyDown === 'function'
+    ) {
+      window.StopClockUI.onKeyDown(e, getStopClockCtx());
+      return;
+    }
+
     const isSoloActive = state.view === 'solo_active';
     const isMultiActive =
       state.view === 'room' &&
@@ -1048,13 +1068,40 @@
   }
 
   function getGameInfo(gameType) {
-    return (
-      state.games.find((g) => g.id === gameType) || {
-        id: gameType || 'headsup',
-        nameFa: 'هدزآپ فارسی',
-        emoji: '🎯',
-      }
-    );
+    const found = state.games.find((g) => g.id === gameType);
+    if (found) return found;
+    if (gameType === 'stop-clock') {
+      return {
+        id: 'stop-clock',
+        nameFa: 'ساعت مخفی',
+        nameEn: 'Stop Clock',
+        emoji: '⏱️',
+        descriptionFa: 'شمارش معکوس پنهان! هر کی دیرتر بزنه حذف می‌شه و کمترین اختلاف زمان برنده است.',
+      };
+    }
+    return {
+      id: gameType || 'headsup',
+      nameFa: 'هدزآپ فارسی',
+      nameEn: 'Farsi Heads Up!',
+      emoji: '🎯',
+      descriptionFa: 'گوشی رو بذار روی پیشونیت و با راهنمایی دوستات و تکون دادن سر کلمه‌های فارسی رو حدس بزن!',
+    };
+  }
+
+  function getStopClockCtx() {
+    return {
+      state,
+      sendWS,
+      toFarsiDigits,
+      escapeHtml,
+      renderConnectionPill,
+      renderLateJoinOverlays,
+      bindLateJoinHandlers,
+      leaveToHome,
+      ensureAudio,
+      playTone,
+      showToast,
+    };
   }
 
   // --- Shared UI Primitives ---
@@ -1293,6 +1340,33 @@
 
   // --- 2. Home Hub (Signed-In User, NO Extra Name Field) ---
   function renderHome() {
+    const liveGames =
+      Array.isArray(state.games) && state.games.some((g) => g.status === 'live')
+        ? state.games.filter((g) => g.status === 'live')
+        : [
+            {
+              id: 'headsup',
+              nameFa: 'هدزآپ فارسی',
+              emoji: '🎯',
+              minPlayers: 2,
+              maxPlayers: 16,
+              descriptionFa: 'حدس کلمه روی پیشونی با راهنمایی دوستان',
+            },
+            {
+              id: 'stop-clock',
+              nameFa: 'ساعت مخفی',
+              emoji: '⏱️',
+              minPlayers: 2,
+              maxPlayers: 16,
+              descriptionFa: 'شمارش معکوس پنهان! هر کی دیرتر بزنه حذف می‌شه',
+            },
+          ];
+
+    if (!liveGames.some((g) => g.id === state.selectedHomeGame)) {
+      state.selectedHomeGame = liveGames[0].id;
+    }
+    const selectedGame = liveGames.find((g) => g.id === state.selectedHomeGame) || liveGames[0];
+
     $app.innerHTML = `
       <main class="screen">
         <div class="user-bar">
@@ -1311,14 +1385,46 @@
         </div>
 
         <div class="hero" style="padding-top: 4px;">
-          <div class="hero-badge">🎉 بازی دورهمی ۴ تا ۱۶ نفره</div>
-          <h1>هدزآپ فارسی</h1>
-          <p>گوشی رو بذار روی پیشونیت، دوستات راهنمایی کنن و با تکون دادن سر حدس بزن!</p>
+          <div class="hero-badge">🎉 هاب بازی‌های دورهمی ۲ تا ۱۶ نفره</div>
+          <h1>بازی‌های دورهمی</h1>
+          <p>بازی مورد نظرت رو انتخاب کن، اتاق بساز و لینک یا کد رو بفرست برای دوستات!</p>
         </div>
 
         <section class="card">
+          <div class="card-title" style="margin-bottom: 10px;">
+            <span>🎮 انتخاب بازی برای ساخت اتاق</span>
+            <span class="hub-pill-live">${toFarsiDigits(liveGames.length)} بازی فعال</span>
+          </div>
+
+          <div class="live-games-grid">
+            ${liveGames
+              .map((g) => {
+                const isSelected = g.id === selectedGame.id;
+                const shortSub =
+                  g.id === 'stop-clock'
+                    ? 'شمارش معکوس پنهان و حذفی'
+                    : 'حدس کلمه فارسی روی پیشونی';
+                return `
+                  <button
+                    type="button"
+                    class="live-game-card ${isSelected ? 'selected' : ''}"
+                    data-home-game="${escapeHtml(g.id)}"
+                  >
+                    <div class="live-game-top">
+                      <span class="live-game-emoji">${escapeHtml(g.emoji)}</span>
+                      ${isSelected ? '<span class="live-game-check">✓</span>' : ''}
+                    </div>
+                    <div class="live-game-title">${escapeHtml(g.nameFa)}</div>
+                    <div class="live-game-sub">${shortSub}</div>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div style="height: 12px;"></div>
           <button id="btn-create-room" class="btn btn-primary">
-            🚀 ساخت اتاق گروهی جدید
+            🚀 ساخت اتاق ${escapeHtml(selectedGame.emoji)} ${escapeHtml(selectedGame.nameFa)}
           </button>
 
           <div class="divider">یا ورود به اتاق دوستان</div>
@@ -1341,7 +1447,7 @@
 
         <section class="card">
           <div class="card-title">
-            <span>⚡ بازی سریع روی همین گوشی</span>
+            <span>⚡ هدزآپ سریع روی همین گوشی</span>
           </div>
           <p style="margin: 0 0 12px; color: var(--text-muted); font-size: 0.9rem; line-height: 1.5;">
             بدون ساخت اتاق و خیلی سریع دسته‌بندی فارسی انتخاب کن و گوشی رو بذار روی پیشونیت!
@@ -1362,6 +1468,13 @@
       e.target.value = state.joinCode;
     });
 
+    document.querySelectorAll('[data-home-game]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedHomeGame = btn.dataset.homeGame;
+        render();
+      });
+    });
+
     document.getElementById('btn-sign-out').addEventListener('click', () => signOutUser());
     document.getElementById('btn-my-profile').addEventListener('click', () =>
       openProfile(state.username, 'home')
@@ -1372,7 +1485,12 @@
 
     document.getElementById('btn-create-room').addEventListener('click', () => {
       ensureAudio();
-      sendWS({ type: 'create_room', username: state.username, playerId: state.you });
+      sendWS({
+        type: 'create_room',
+        username: state.username,
+        playerId: state.you,
+        gameType: state.selectedHomeGame,
+      });
     });
 
     document.getElementById('btn-join-room').addEventListener('click', () => {
@@ -1394,6 +1512,7 @@
 
   function renderUpcomingGamesCard() {
     if (!Array.isArray(state.games) || state.games.length === 0) return '';
+    const liveCount = state.games.filter((g) => g.status === 'live').length;
     const planned = state.games.filter((g) => g.status !== 'live');
     if (planned.length === 0) return '';
 
@@ -1401,7 +1520,7 @@
       <section class="card hub-roadmap-card">
         <div class="card-title" style="margin-bottom: 10px;">
           <span>🕹️ بازی‌های آینده این هاب</span>
-          <span class="hub-pill-live">۱ بازی فعال</span>
+          <span class="hub-pill-live">${toFarsiDigits(liveCount)} بازی فعال</span>
         </div>
         <div class="hub-games-list">
           ${planned
@@ -1871,6 +1990,13 @@
   function renderRoom() {
     const phase = state.game.phase;
     if (phase === 'lobby') return renderLobby();
+    if (
+      state.room.settings.gameType === 'stop-clock' &&
+      window.StopClockUI &&
+      typeof window.StopClockUI.render === 'function'
+    ) {
+      return window.StopClockUI.render($app, getStopClockCtx());
+    }
     if (phase === 'turn_ready') return renderTurnReady();
     if (phase === 'turn_countdown') return renderTurnCountdown();
     if (phase === 'turn_active') return renderTurnActive();
@@ -1927,6 +2053,7 @@
   function renderLobby() {
     const { code, players, settings, hostId } = state.room;
     const isHost = state.you === hostId;
+    const isStopClock = settings.gameType === 'stop-clock';
     const me = players.find((p) => p.id === state.you);
     const bluePlayers = players.filter((p) => p.team === 'blue');
     const redPlayers = players.filter((p) => p.team === 'red');
@@ -1991,14 +2118,14 @@
           <div class="card-title">
             <span>👥 بازیکنان (${toFarsiDigits(players.length)} نفر)</span>
             ${
-              settings.mode === 'teams' && isHost
+              !isStopClock && settings.mode === 'teams' && isHost
                 ? '<button id="btn-balance" class="btn btn-secondary btn-sm">🎲 تقسیم تصادفی</button>'
                 : ''
             }
           </div>
 
           ${
-            settings.mode === 'teams'
+            !isStopClock && settings.mode === 'teams'
               ? `
             <div class="teams-grid">
               <div class="team-col blue">
@@ -2037,74 +2164,95 @@
           }
         </section>
 
-        <section class="card">
-          <div class="card-title">
-            <span>⚙️ تنظیمات ${escapeHtml(currentGame.nameFa)}</span>
-            ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
-          </div>
-
-          <label class="field-label">حالت بازی</label>
-          <div class="seg-group" style="margin-bottom: 14px;">
-            <button class="seg-btn ${settings.mode === 'teams' ? 'active' : ''}" data-set-mode="teams" ${!isHost ? 'disabled' : ''}>
-              🔵🔴 ۲ تیمی
-            </button>
-            <button class="seg-btn ${settings.mode === 'ffa' ? 'active' : ''}" data-set-mode="ffa" ${!isHost ? 'disabled' : ''}>
-              🏆 آزاد (تک‌نفره)
-            </button>
-          </div>
-
-          <label class="field-label">زمان هر نوبت</label>
-          <div class="seg-group" style="margin-bottom: 14px;">
-            ${[45, 60, 90, 120]
-              .map(
-                (d) => `
-              <button class="seg-btn ${settings.turnDuration === d ? 'active' : ''}" data-set-dur="${d}" ${!isHost ? 'disabled' : ''}>
-                ${toFarsiDigits(d)} ثانیه
-              </button>`
-              )
-              .join('')}
-          </div>
-
-          <label class="field-label">تعداد نوبت برای هر نفر</label>
-          <div class="seg-group" style="margin-bottom: 14px;">
-            ${[1, 2, 3]
-              .map(
-                (r) => `
-              <button class="seg-btn ${settings.roundsPerPlayer === r ? 'active' : ''}" data-set-rounds="${r}" ${!isHost ? 'disabled' : ''}>
-                ${toFarsiDigits(r)} دور
-              </button>`
-              )
-              .join('')}
-          </div>
-
-          <label class="field-label" for="select-category">دسته‌بندی کلمات فارسی</label>
-          <select id="select-category" class="input" ${!isHost ? 'disabled' : ''}>
-            ${categoryOptions
-              .map(
-                (opt) => `
-              <option value="${opt.id}" ${settings.category === opt.id ? 'selected' : ''}>
-                ${escapeHtml(opt.name)}
-              </option>`
-              )
-              .join('')}
-          </select>
-
-          <div class="toggle-row" style="margin-top: 10px;">
-            <div>
-              <div class="toggle-text">نمایش کلمه روی گوشی بقیه</div>
-              <div class="toggle-sub">برای جمع‌های بزرگ عالیه تا همه کلمه رو راحت ببینن</div>
+        ${
+          isStopClock
+            ? `
+          <section class="card sc-lobby-card">
+            <div class="card-title" style="margin-bottom: 8px;">
+              <span>⏱️ ساعت مخفی (Stop Clock)</span>
+              <span class="hub-pill-live">حذفی • آزاد</span>
             </div>
-            <label class="switch">
-              <input id="chk-show-others" type="checkbox" ${settings.showWordToOthers ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
-              <span class="slider"></span>
-            </label>
-          </div>
-        </section>
+            <p class="sc-lobby-desc">
+              هر دور میزبان یک زمان به ثانیه انتخاب می‌کنه. ساعت مخفی می‌شه و باید تو ذهنت بشماری و قبل از رسیدن به صفر دکمه <strong>استاپ</strong> رو بزنی!
+            </p>
+            <div class="sc-lobby-rules">
+              <div class="sc-lobby-rule-item">💥 هر کی دیرتر از زمان بزنه حذف می‌شه!</div>
+              <div class="sc-lobby-rule-item">🎯 هر چی نزدیک‌تر به صفر بزنی، جریمه کمتری می‌گیری!</div>
+              <div class="sc-lobby-rule-item">🏆 آخرین بازمانده قهرمان بازیه!</div>
+            </div>
+          </section>
+        `
+            : `
+          <section class="card">
+            <div class="card-title">
+              <span>⚙️ تنظیمات ${escapeHtml(currentGame.nameFa)}</span>
+              ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
+            </div>
+
+            <label class="field-label">حالت بازی</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              <button class="seg-btn ${settings.mode === 'teams' ? 'active' : ''}" data-set-mode="teams" ${!isHost ? 'disabled' : ''}>
+                🔵🔴 ۲ تیمی
+              </button>
+              <button class="seg-btn ${settings.mode === 'ffa' ? 'active' : ''}" data-set-mode="ffa" ${!isHost ? 'disabled' : ''}>
+                🏆 آزاد (تک‌نفره)
+              </button>
+            </div>
+
+            <label class="field-label">زمان هر نوبت</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[45, 60, 90, 120]
+                .map(
+                  (d) => `
+                <button class="seg-btn ${settings.turnDuration === d ? 'active' : ''}" data-set-dur="${d}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(d)} ثانیه
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label">تعداد نوبت برای هر نفر</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[1, 2, 3]
+                .map(
+                  (r) => `
+                <button class="seg-btn ${settings.roundsPerPlayer === r ? 'active' : ''}" data-set-rounds="${r}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(r)} دور
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label" for="select-category">دسته‌بندی کلمات فارسی</label>
+            <select id="select-category" class="input" ${!isHost ? 'disabled' : ''}>
+              ${categoryOptions
+                .map(
+                  (opt) => `
+                <option value="${opt.id}" ${settings.category === opt.id ? 'selected' : ''}>
+                  ${escapeHtml(opt.name)}
+                </option>`
+                )
+                .join('')}
+            </select>
+
+            <div class="toggle-row" style="margin-top: 10px;">
+              <div>
+                <div class="toggle-text">نمایش کلمه روی گوشی بقیه</div>
+                <div class="toggle-sub">برای جمع‌های بزرگ عالیه تا همه کلمه رو راحت ببینن</div>
+              </div>
+              <label class="switch">
+                <input id="chk-show-others" type="checkbox" ${settings.showWordToOthers ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </section>
+        `
+        }
 
         ${
           isHost
             ? `<button id="btn-start-game" class="btn btn-green" style="min-height: 58px; font-size: 1.15rem;">
-                🚀 شروع بازی!
+                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : '🚀 شروع بازی!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
                 ⏳ منتظر شروع بازی توسط میزبان...
@@ -2212,12 +2360,18 @@
           })
         );
       });
-      document.getElementById('select-category').addEventListener('change', (e) => {
-        sendWS({ type: 'update_settings', settings: { category: e.target.value } });
-      });
-      document.getElementById('chk-show-others').addEventListener('change', (e) => {
-        sendWS({ type: 'update_settings', settings: { showWordToOthers: e.target.checked } });
-      });
+      const selectCat = document.getElementById('select-category');
+      if (selectCat) {
+        selectCat.addEventListener('change', (e) => {
+          sendWS({ type: 'update_settings', settings: { category: e.target.value } });
+        });
+      }
+      const chkShowOthers = document.getElementById('chk-show-others');
+      if (chkShowOthers) {
+        chkShowOthers.addEventListener('change', (e) => {
+          sendWS({ type: 'update_settings', settings: { showWordToOthers: e.target.checked } });
+        });
+      }
       document.getElementById('btn-start-game').addEventListener('click', () => {
         ensureAudio();
         state.showQr = false;

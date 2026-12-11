@@ -1,4 +1,5 @@
 const { HeadsUpGame } = require('./headsup');
+const { StopClockGame } = require('./stop-clock');
 
 /**
  * Central catalog of all games in the Group Games Hub.
@@ -18,6 +19,19 @@ const GAME_REGISTRY = [
     supportsMidGameJoin: true,
     descriptionFa: 'گوشی رو بذار روی پیشونیت و با راهنمایی دوستات و تکون دادن سر کلمه‌های فارسی رو حدس بزن!',
     create: (room, broadcastFn, hooks) => new HeadsUpGame(room, broadcastFn, hooks),
+  },
+  {
+    id: 'stop-clock',
+    nameFa: 'ساعت مخفی',
+    nameEn: 'Stop Clock',
+    emoji: '⏱️',
+    mode: 'ffa',
+    minPlayers: 2,
+    maxPlayers: 16,
+    status: 'live',
+    supportsMidGameJoin: false,
+    descriptionFa: 'شمارش معکوس پنهان! هر کی دیرتر بزنه حذف می‌شه و کمترین اختلاف زمان برنده است.',
+    create: (room, broadcastFn, hooks) => new StopClockGame(room, broadcastFn, hooks),
   },
   {
     id: 'precision-room',

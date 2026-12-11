@@ -1,21 +1,44 @@
-const COINS_PER_ROUND = 10;
+const STARTING_COINS = 20;
+const BAILOUT_FLOOR = 5;
+const LATE_JOIN_MIN_COINS = 10;
 
-function getRoundConfig(roundNumber, totalRounds, activeCount, twistsEnabled) {
+function computeMedian(values) {
+  if (!Array.isArray(values) || values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) return sorted[mid];
+  return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+function getTargetPercent(roundNumber, totalRounds) {
+  const total = Math.max(1, Number(totalRounds) || 5);
+  const round = Math.max(1, Math.min(total, Number(roundNumber) || 1));
+  if (total === 1) return 0.5;
+  return Math.round(35 + ((round - 1) * 30) / (total - 1)) / 100;
+}
+
+function getRoundConfig(roundNumber, totalRounds, totalRoomCoins, activeCount, twistsEnabled) {
   const N = Math.max(1, Number(activeCount) || 1);
   const total = Math.max(1, Number(totalRounds) || 5);
   const round = Math.max(1, Number(roundNumber) || 1);
+  const roomCoins = Math.max(0, Math.round(Number(totalRoomCoins) || 0));
   const twists = Boolean(twistsEnabled);
 
   const isAuditRound = Boolean(twists && round === Math.ceil(total / 2));
   const isGoldenPotRound = Boolean(twists && total >= 3 && round === total);
 
   const multiplier = isGoldenPotRound ? 2.5 : 2;
-  const threshold = (isGoldenPotRound ? 6 : 5) * N;
+  const targetPercent = getTargetPercent(round, total);
+  const targetPercentInt = Math.round(targetPercent * 100);
+  const threshold = Math.max(1, Math.round(roomCoins * targetPercent));
 
   return {
     roundNumber: round,
     totalRounds: total,
     participantCount: N,
+    totalRoomCoins: roomCoins,
+    targetPercent,
+    targetPercentInt,
     isAuditRound,
     isGoldenPotRound,
     multiplier,
@@ -50,6 +73,9 @@ class PublicGoodsGame {
 
     // Active round state
     this.roundParticipantIds = [];
+    this.roundStartBankrolls = new Map(); // playerId -> bankroll at start of this round
+    this.roundTotalRoomCoins = 0;
+    this.roundBailoutPlayers = []; // { playerId, username }[]
     this.contributions = new Map(); // playerId -> { amount, autoDefaulted, lockedAt }
 
     // Last revealed pot round (raw + sanitized views built in getStateForPlayer)
@@ -87,6 +113,21 @@ class PublicGoodsGame {
       if (ps.active) list.push(ps);
     }
     return list;
+  }
+
+  _recomputeRoundRoomCoins() {
+    let sum = 0;
+    for (const pid of this.roundParticipantIds) {
+      const startBankroll = this.roundStartBankrolls.get(pid);
+      if (typeof startBankroll === 'number') {
+        sum += startBankroll;
+      } else {
+        const ps = this.playersState.get(pid);
+        if (ps) sum += ps.bankroll;
+      }
+    }
+    this.roundTotalRoomCoins = sum;
+    return sum;
   }
 
   _getLeaderboard() {
@@ -135,6 +176,9 @@ class PublicGoodsGame {
     this.roundNumber = 0;
     this.playersState.clear();
     this.roundParticipantIds = [];
+    this.roundStartBankrolls.clear();
+    this.roundTotalRoomCoins = 0;
+    this.roundBailoutPlayers = [];
     this.contributions.clear();
     this.lastPotResult = null;
     this._lastPotPrivateByPlayer.clear();
@@ -153,7 +197,7 @@ class PublicGoodsGame {
       this.playersState.set(p.id, {
         id: p.id,
         username: p.username || p.name,
-        bankroll: 0,
+        bankroll: STARTING_COINS,
         totalDonated: 0,
         roundsPlayed: 0,
         joinedRound: 1,
@@ -172,16 +216,24 @@ class PublicGoodsGame {
     this.contributions.clear();
     this.lastPotResult = null;
     this._lastPotPrivateByPlayer.clear();
+    this.roundStartBankrolls.clear();
+    this.roundBailoutPlayers = [];
 
-    // Include all active players currently in the room
+    // Include all active players currently in the room + apply anti-bankruptcy bailout (< 5 -> 5)
     const participants = [];
     for (const ps of this.playersState.values()) {
       if (ps.active && this.room.players.has(ps.id)) {
         ps.username = this._getLatestUsername(ps.id, ps.username);
+        if (ps.bankroll < BAILOUT_FLOOR) {
+          ps.bankroll = BAILOUT_FLOOR;
+          this.roundBailoutPlayers.push({ playerId: ps.id, username: ps.username });
+        }
         participants.push(ps.id);
+        this.roundStartBankrolls.set(ps.id, ps.bankroll);
       }
     }
     this.roundParticipantIds = participants;
+    this._recomputeRoundRoomCoins();
 
     this.roundStartedAt = Date.now();
     if (this.roundDuration > 0) {
@@ -215,9 +267,17 @@ class PublicGoodsGame {
       return { ok: true, alreadyLocked: true };
     }
 
+    const ps = this.playersState.get(playerId);
+    const maxCoins =
+      this.roundStartBankrolls.has(playerId)
+        ? this.roundStartBankrolls.get(playerId)
+        : ps
+        ? ps.bankroll
+        : 0;
+
     const amount = Number(rawAmount);
-    if (!Number.isInteger(amount) || amount < 0 || amount > COINS_PER_ROUND) {
-      return { error: 'تعداد سکه باید عددی صحیح بین ۰ تا ۱۰ باشد.' };
+    if (!Number.isInteger(amount) || amount < 0 || amount > maxCoins) {
+      return { error: `تعداد سکه باید عددی صحیح بین ۰ تا ${maxCoins} باشد.` };
     }
 
     this.contributions.set(playerId, {
@@ -253,19 +313,33 @@ class PublicGoodsGame {
       return;
     }
 
-    const cfg = getRoundConfig(this.roundNumber, this.totalRounds, N, this.twistsEnabled);
+    const totalRoomCoins = this._recomputeRoundRoomCoins();
+    const cfg = getRoundConfig(
+      this.roundNumber,
+      this.totalRounds,
+      totalRoomCoins,
+      N,
+      this.twistsEnabled
+    );
 
     const rows = participantIds.map((pid) => {
       const ps = this.playersState.get(pid);
+      const startingBankroll =
+        this.roundStartBankrolls.has(pid)
+          ? this.roundStartBankrolls.get(pid)
+          : ps
+          ? ps.bankroll
+          : 0;
       const entry = this.contributions.get(pid);
-      const donated = entry ? entry.amount : 0;
+      const donated = entry ? Math.max(0, Math.min(startingBankroll, entry.amount)) : 0;
       const autoDefaulted = !entry;
-      const kept = COINS_PER_ROUND - donated;
+      const kept = startingBankroll - donated;
       const username = this._getLatestUsername(pid, ps ? ps.username : 'guest');
       return {
         playerId: pid,
         username,
         ps,
+        startingBankroll,
         donated,
         kept,
         autoDefaulted,
@@ -277,29 +351,45 @@ class PublicGoodsGame {
     const multipliedPot = potSucceeded ? Math.round(totalPot * cfg.multiplier) : 0;
     const sharePerPlayer = potSucceeded ? Math.round((totalPot * cfg.multiplier) / N) : 0;
 
+    // Distribution buckets by share of each player's own bankroll:
+    // zero: 0 coins (0%) | low: 1–39% | mid: 40–69% | high: 70–100%
     const distribution = { zero: 0, low: 0, mid: 0, high: 0 };
     this._lastPotPrivateByPlayer.clear();
 
     for (const r of rows) {
-      const roundGain = r.kept + sharePerPlayer;
-      r.roundGain = roundGain;
+      const newBankroll = r.kept + sharePerPlayer;
+      const netDelta = newBankroll - r.startingBankroll; // === sharePerPlayer - donated
+      const donatedPct =
+        r.startingBankroll > 0 ? Math.round((r.donated / r.startingBankroll) * 100) : 0;
+
+      r.newBankroll = newBankroll;
+      r.netDelta = netDelta;
+      r.donatedPct = donatedPct;
+
       if (r.ps) {
         r.ps.username = r.username;
-        r.ps.bankroll += roundGain;
+        r.ps.bankroll = newBankroll;
         r.ps.totalDonated += r.donated;
         r.ps.roundsPlayed += 1;
       }
 
-      if (r.donated === 0) distribution.zero += 1;
-      else if (r.donated <= 4) distribution.low += 1;
-      else if (r.donated <= 7) distribution.mid += 1;
-      else distribution.high += 1;
+      if (r.donated === 0) {
+        distribution.zero += 1;
+      } else {
+        const exactPct = r.startingBankroll > 0 ? (r.donated / r.startingBankroll) * 100 : 0;
+        if (exactPct < 40) distribution.low += 1;
+        else if (exactPct < 70) distribution.mid += 1;
+        else distribution.high += 1;
+      }
 
       this._lastPotPrivateByPlayer.set(r.playerId, {
+        startingBankroll: r.startingBankroll,
         donated: r.donated,
+        donatedPct: r.donatedPct,
         kept: r.kept,
         sharePerPlayer,
-        roundGain,
+        newBankroll: r.newBankroll,
+        netDelta: r.netDelta,
         autoDefaulted: r.autoDefaulted,
       });
     }
@@ -312,7 +402,12 @@ class PublicGoodsGame {
         minDonated,
         players: rows
           .filter((r) => r.donated === minDonated)
-          .map((r) => ({ playerId: r.playerId, username: r.username, donated: r.donated })),
+          .map((r) => ({
+            playerId: r.playerId,
+            username: r.username,
+            donated: r.donated,
+            startingBankroll: r.startingBankroll,
+          })),
       };
     }
 
@@ -330,10 +425,13 @@ class PublicGoodsGame {
         .map((r) => ({
           playerId: r.playerId,
           username: r.username,
+          startingBankroll: r.startingBankroll,
           donated: r.donated,
+          donatedPct: r.donatedPct,
           kept: r.kept,
           sharePerPlayer,
-          roundGain: r.roundGain,
+          newBankroll: r.newBankroll,
+          netDelta: r.netDelta,
           autoDefaulted: r.autoDefaulted,
         }));
     }
@@ -342,6 +440,9 @@ class PublicGoodsGame {
       roundNumber: cfg.roundNumber,
       totalRounds: cfg.totalRounds,
       participantCount: N,
+      totalRoomCoins: cfg.totalRoomCoins,
+      targetPercent: cfg.targetPercent,
+      targetPercentInt: cfg.targetPercentInt,
       threshold: cfg.threshold,
       multiplier: cfg.multiplier,
       isAuditRound: cfg.isAuditRound,
@@ -359,6 +460,8 @@ class PublicGoodsGame {
 
     this.roundHistory.push({
       roundNumber: cfg.roundNumber,
+      totalRoomCoins: cfg.totalRoomCoins,
+      targetPercent: cfg.targetPercent,
       totalPot,
       threshold: cfg.threshold,
       multiplier: cfg.multiplier,
@@ -696,11 +799,17 @@ class PublicGoodsGame {
       return;
     }
 
+    const existingActiveBankrolls = this._getActivePlayersState()
+      .filter((ps) => ps.id !== playerId)
+      .map((ps) => ps.bankroll);
+    const medianBankroll = computeMedian(existingActiveBankrolls);
+    const entryCoins = Math.max(LATE_JOIN_MIN_COINS, medianBankroll);
+
     if (!this.playersState.has(playerId)) {
       this.playersState.set(playerId, {
         id: playerId,
         username: rp.username || rp.name,
-        bankroll: 0,
+        bankroll: entryCoins,
         totalDonated: 0,
         roundsPlayed: 0,
         joinedRound: this.roundNumber || 1,
@@ -713,8 +822,11 @@ class PublicGoodsGame {
     }
 
     if (this.phase === 'pot_contribute') {
+      const ps = this.playersState.get(playerId);
       if (!this.roundParticipantIds.includes(playerId)) {
         this.roundParticipantIds.push(playerId);
+        this.roundStartBankrolls.set(playerId, ps.bankroll);
+        this._recomputeRoundRoomCoins();
       }
     }
 
@@ -731,6 +843,8 @@ class PublicGoodsGame {
     if (this.phase === 'pot_contribute') {
       if (!this.contributions.has(playerId)) {
         this.roundParticipantIds = this.roundParticipantIds.filter((id) => id !== playerId);
+        this.roundStartBankrolls.delete(playerId);
+        this._recomputeRoundRoomCoins();
       }
       if (this.roundParticipantIds.length === 0) {
         this._enterGameOver(null);
@@ -768,6 +882,9 @@ class PublicGoodsGame {
     this.roundEndsAt = null;
     this.playersState.clear();
     this.roundParticipantIds = [];
+    this.roundStartBankrolls.clear();
+    this.roundTotalRoomCoins = 0;
+    this.roundBailoutPlayers = [];
     this.contributions.clear();
     this.lastPotResult = null;
     this._lastPotPrivateByPlayer.clear();
@@ -787,23 +904,47 @@ class PublicGoodsGame {
         ? Math.max(1, this.roundParticipantIds.length)
         : Math.max(1, this._getActivePlayersState().length);
 
+    const roomCoinsForConfig =
+      this.phase === 'pot_contribute'
+        ? this.roundTotalRoomCoins
+        : this._getActivePlayersState().reduce((sum, ps) => sum + ps.bankroll, 0);
+
     const currentConfig =
       this.roundNumber > 0
-        ? getRoundConfig(this.roundNumber, this.totalRounds, activeCount, this.twistsEnabled)
+        ? getRoundConfig(
+            this.roundNumber,
+            this.totalRounds,
+            roomCoinsForConfig,
+            activeCount,
+            this.twistsEnabled
+          )
         : null;
 
     const viewerIsParticipant = this.roundParticipantIds.includes(viewerId);
     const viewerContrib = this.contributions.get(viewerId) || null;
+    const viewerMaxContribution =
+      this.phase === 'pot_contribute' && this.roundStartBankrolls.has(viewerId)
+        ? this.roundStartBankrolls.get(viewerId)
+        : viewerState
+        ? viewerState.bankroll
+        : 0;
 
-    // Build safe participant status list for pot_contribute (NEVER includes amounts!)
+    // Safe participant status list for pot_contribute (shows current bankroll for table tension, NEVER secret amounts!)
     const participantStatus =
       this.phase === 'pot_contribute'
         ? this.roundParticipantIds.map((pid) => {
             const ps = this.playersState.get(pid);
             const rp = this.room.players.get(pid);
+            const bankroll =
+              this.roundStartBankrolls.has(pid)
+                ? this.roundStartBankrolls.get(pid)
+                : ps
+                ? ps.bankroll
+                : 0;
             return {
               id: pid,
               username: this._getLatestUsername(pid, ps ? ps.username : 'guest'),
+              bankroll,
               locked: this.contributions.has(pid),
               connected: Boolean(rp && rp.connected),
               isHost: pid === this.room.hostId,
@@ -811,7 +952,7 @@ class PublicGoodsGame {
           })
         : [];
 
-    // Build safe pot reveal payload with viewer's own private breakdown
+    // Safe pot reveal payload with viewer's own private breakdown
     let lastPotResult = null;
     if (this.phase === 'pot_reveal' && this.lastPotResult) {
       lastPotResult = {
@@ -820,7 +961,7 @@ class PublicGoodsGame {
       };
     }
 
-    // Build safe Golden Balls finale payload (NEVER leaks finalist choices before game_over!)
+    // Safe Golden Balls finale payload (NEVER leaks finalist choices before game_over!)
     let finaleState = null;
     if (this.phase === 'finale_negotiate' && this.finale) {
       const betCounts = { both_split: 0, one_steals: 0, both_steal: 0 };
@@ -851,7 +992,8 @@ class PublicGoodsGame {
     return {
       gameType: 'public-goods',
       phase: this.phase,
-      coinsPerRound: COINS_PER_ROUND,
+      startingCoins: STARTING_COINS,
+      bailoutFloor: BAILOUT_FLOOR,
       roundNumber: this.roundNumber,
       totalRounds: this.totalRounds,
       roundDuration: this.roundDuration,
@@ -862,10 +1004,12 @@ class PublicGoodsGame {
       roundStartedAt: this.roundStartedAt,
       roundEndsAt: this.roundEndsAt,
       currentConfig,
+      bailoutPlayers: this.phase === 'pot_contribute' ? this.roundBailoutPlayers : [],
       lockedCount: this.contributions.size,
       totalParticipants: this.roundParticipantIds.length,
       participantStatus,
       viewerBankroll: viewerState ? viewerState.bankroll : 0,
+      viewerMaxContribution,
       viewerTotalDonated: viewerState ? viewerState.totalDonated : 0,
       viewerActive: Boolean(viewerState && viewerState.active),
       viewerIsParticipant,
@@ -883,6 +1027,10 @@ class PublicGoodsGame {
 
 module.exports = {
   PublicGoodsGame,
-  COINS_PER_ROUND,
+  STARTING_COINS,
+  BAILOUT_FLOOR,
+  LATE_JOIN_MIN_COINS,
+  computeMedian,
+  getTargetPercent,
   getRoundConfig,
 };

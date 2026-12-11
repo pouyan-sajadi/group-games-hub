@@ -83,7 +83,7 @@ const GAME_REGISTRY = [
     maxPlayers: 16,
     status: 'live',
     supportsMidGameJoin: true,
-    descriptionFa: 'هر دور ۱۰ سکه داری! یا همکاری کن صندوق دو برابر شه، یا حرص بزن؛ و در آخر فینال تقسیم یا دزدی!',
+    descriptionFa: 'با ۲۰ سکه شروع کن! هدف صندوق هر دور بر اساس کل سکه‌های جمع بالا می‌ره؛ همکاری کن یا حرص بزن، و در آخر فینال تقسیم یا دزدی!',
     create: (room, broadcastFn, hooks) => new PublicGoodsGame(room, broadcastFn, hooks),
   },
   {

@@ -2863,3 +2863,278 @@ html.fh-portrait .forehead-screen {
   color: #fde047;
   white-space: nowrap;
 }
+
+/* Option A: Real Carry-Over Economy, Live Wealth Strip, Percentage Allocator & Ledger */
+.pg-bailout-banner {
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  color: #bfdbfe;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.pg-bailout-names {
+  color: #fef08a;
+  font-weight: 800;
+}
+
+.pg-economy-hero {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(124, 58, 237, 0.18));
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  border-radius: 15px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  text-align: center;
+}
+
+.pg-econ-target-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #fde68a;
+  margin-bottom: 4px;
+}
+
+.pg-econ-target-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pg-econ-target-val {
+  font-size: 1.55rem;
+  font-weight: 900;
+  color: #fff;
+}
+
+.pg-mult-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 900;
+  background: rgba(124, 58, 237, 0.35);
+  border: 1px solid rgba(167, 139, 250, 0.55);
+  color: #e9d5ff;
+}
+
+.pg-mult-badge.golden {
+  background: rgba(245, 158, 11, 0.35);
+  border-color: rgba(253, 224, 71, 0.75);
+  color: #fef08a;
+}
+
+.pg-goal-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pg-wealth-strip-wrap {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.pg-wealth-strip-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 7px;
+}
+
+.pg-wealth-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pg-wealth-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.pg-wealth-pill strong {
+  color: #fde047;
+  font-weight: 900;
+}
+
+.pg-wealth-pill.rich {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+}
+
+.pg-wealth-pill.me {
+  border-color: rgba(16, 185, 129, 0.65);
+}
+
+.pg-stepper-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  direction: ltr;
+}
+
+.pg-step-btn {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  background: rgba(15, 23, 42, 0.85);
+  color: #fef08a;
+  font-size: 1rem;
+  font-weight: 900;
+  cursor: pointer;
+  transition: transform 0.1s ease, border-color 0.15s ease;
+}
+
+.pg-step-btn:active {
+  transform: scale(0.92);
+}
+
+.pg-pct-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.pg-pct-btn {
+  background: rgba(15, 23, 42, 0.8);
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  border-radius: 12px;
+  padding: 8px 4px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  transition: all 0.12s ease;
+}
+
+.pg-pct-btn:active {
+  transform: scale(0.95);
+}
+
+.pg-pct-btn.active {
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  border-color: #fef08a;
+  color: #fff;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.35);
+}
+
+.pg-pct-top {
+  font-size: 0.88rem;
+  font-weight: 900;
+  line-height: 1.1;
+}
+
+.pg-pct-sub {
+  font-size: 0.72rem;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.pg-personal-card.neg {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: linear-gradient(145deg, rgba(244, 63, 94, 0.14), rgba(25, 34, 62, 0.88));
+}
+
+.pg-personal-card.flat {
+  border-color: rgba(148, 163, 184, 0.35);
+}
+
+.pg-delta-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 900;
+}
+
+.pg-delta-pill.pos {
+  background: rgba(16, 185, 129, 0.24);
+  border: 1px solid rgba(16, 185, 129, 0.55);
+  color: #6ee7b7;
+}
+
+.pg-delta-pill.neg {
+  background: rgba(244, 63, 94, 0.24);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+}
+
+.pg-delta-pill.flat {
+  background: rgba(148, 163, 184, 0.2);
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  color: #e2e8f0;
+}
+
+.pg-ledger-flow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.pg-ledger-item {
+  flex: 1;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 8px 4px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pg-ledger-item.total {
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.pg-ledger-arrow {
+  font-weight: 900;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.pg-formula-val.neg-soft {
+  color: #fda4af;
+}
+
+.pg-full-delta {
+  font-weight: 900;
+  font-size: 0.92rem;
+  white-space: nowrap;
+}
+
+.pg-full-delta.pos {
+  color: #6ee7b7;
+}
+
+.pg-full-delta.neg {
+  color: #fda4af;
+}
+
+.pg-full-delta.flat {
+  color: #cbd5e1;
+}

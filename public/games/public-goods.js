@@ -1,7 +1,9 @@
 (() => {
+  const PCT_PRESETS = [0, 25, 50, 75, 100];
+
   const pg = {
     activeRoundKey: null,
-    selectedAmount: 5,
+    selectedAmount: 0,
     timerInterval: null,
     lastKnownPhase: null,
     lastUrgentSecond: null,
@@ -59,7 +61,7 @@
   function cleanup() {
     stopTimerLoop();
     pg.activeRoundKey = null;
-    pg.selectedAmount = 5;
+    pg.selectedAmount = 0;
     pg.lastKnownPhase = null;
     pg.lastUrgentSecond = null;
     pg.animatedRevealKey = null;
@@ -68,6 +70,13 @@
   function formatMultiplierFa(mult, toFarsiDigits) {
     if (Number(mult) === 2.5) return '۲٫۵×';
     return `${toFarsiDigits(mult)}×`;
+  }
+
+  function formatSignedDeltaFa(delta, toFarsiDigits) {
+    const n = Number(delta) || 0;
+    if (n > 0) return `+${toFarsiDigits(n)} سکه`;
+    if (n < 0) return `-${toFarsiDigits(Math.abs(n))} سکه`;
+    return `${toFarsiDigits(0)} سکه`;
   }
 
   function betLabelFa(bet) {
@@ -86,10 +95,14 @@
 
     if (g.phase === 'pot_contribute') {
       const roundKey = `${g.roundNumber}:${g.roundStartedAt || 0}`;
+      const maxCoins = Math.max(0, Number(g.viewerMaxContribution) || 0);
       if (pg.activeRoundKey !== roundKey) {
         pg.activeRoundKey = roundKey;
-        pg.selectedAmount = 5;
+        const targetPct = (g.currentConfig && g.currentConfig.targetPercent) || 0.5;
+        pg.selectedAmount = Math.max(0, Math.min(maxCoins, Math.round(maxCoins * targetPct)));
         pg.lastUrgentSecond = null;
+      } else if (pg.selectedAmount > maxCoins) {
+        pg.selectedAmount = maxCoins;
       }
     } else {
       stopTimerLoop();
@@ -149,7 +162,10 @@
     const cfg = g.currentConfig || {
       roundNumber: g.roundNumber,
       totalRounds: g.totalRounds,
-      threshold: 5 * Math.max(1, g.totalParticipants),
+      totalRoomCoins: 0,
+      targetPercent: 0.35,
+      targetPercentInt: 35,
+      threshold: 1,
       multiplier: 2,
       isAuditRound: false,
       isGoldenPotRound: false,
@@ -159,9 +175,16 @@
     const nowServer = Date.now() + (state.serverOffsetMs || 0);
     const remSec = hasTimer ? Math.max(0, Math.ceil((g.roundEndsAt - nowServer) / 1000)) : null;
 
-    const donated = Math.max(0, Math.min(10, Number(pg.selectedAmount) || 0));
-    const kept = 10 - donated;
+    const maxCoins = Math.max(0, Number(g.viewerMaxContribution) || 0);
+    const donated = Math.max(0, Math.min(maxCoins, Number(pg.selectedAmount) || 0));
+    const remaining = maxCoins - donated;
+    const donatedPct = maxCoins > 0 ? Math.round((donated / maxCoins) * 100) : 0;
+
     const participants = g.participantStatus || [];
+    const bankrollStrip = [...participants].sort(
+      (a, b) => b.bankroll - a.bankroll || a.username.localeCompare(b.username)
+    );
+    const bailouts = Array.isArray(g.bailoutPlayers) ? g.bailoutPlayers : [];
 
     container.innerHTML = `
       <main class="screen">
@@ -180,6 +203,17 @@
         ${ctx.renderLateJoinOverlays()}
 
         ${
+          bailouts.length > 0
+            ? `
+          <div class="pg-bailout-banner">
+            🛟 کمک‌هزینه بقا: بازیکنانی که زیر ۵ سکه داشتن به ۵ سکه رسیدن
+            <span class="pg-bailout-names" dir="ltr">(${bailouts.map((b) => `@${escapeHtml(b.username)}`).join('، ')})</span>
+          </div>
+        `
+            : ''
+        }
+
+        ${
           cfg.isAuditRound
             ? `
           <div class="pg-twist-banner audit">
@@ -193,27 +227,56 @@
           cfg.isGoldenPotRound
             ? `
           <div class="pg-twist-banner golden">
-            🌟 <strong>صندوق طلایی ۲٫۵×!</strong> آخرین صندوق بازی با حد نصاب بالاتر و سود ۲٫۵ برابری!
+            🌟 <strong>صندوق طلایی ۲٫۵×!</strong> آخرین صندوق بازی با سود ۲٫۵ برابری!
           </div>
         `
             : ''
         }
 
         <section class="card pg-goal-card">
-          <div class="pg-goal-grid">
-            <div class="pg-goal-tile">
-              <div class="pg-goal-label">🎯 حد نصاب صندوق</div>
-              <div class="pg-goal-val gold">${toFarsiDigits(cfg.threshold)} سکه</div>
+          <div class="pg-economy-hero">
+            <div class="pg-econ-main">
+              <div class="pg-econ-target-label">🎯 هدف این دور (${toFarsiDigits(cfg.targetPercentInt)}٪ کل جمع)</div>
+              <div class="pg-econ-target-row">
+                <span class="pg-econ-target-val">${toFarsiDigits(cfg.threshold)} سکه</span>
+                <span class="pg-mult-badge ${cfg.isGoldenPotRound ? 'golden' : ''}">ضریب ${formatMultiplierFa(cfg.multiplier, toFarsiDigits)}</span>
+              </div>
             </div>
+          </div>
+
+          <div class="pg-goal-grid-2">
             <div class="pg-goal-tile">
-              <div class="pg-goal-label">✨ ضریب صندوق</div>
-              <div class="pg-goal-val purple">${formatMultiplierFa(cfg.multiplier, toFarsiDigits)}</div>
+              <div class="pg-goal-label">💰 کل سکه‌های جمع</div>
+              <div class="pg-goal-val gold">${toFarsiDigits(cfg.totalRoomCoins)} سکه</div>
             </div>
             <div class="pg-goal-tile">
               <div class="pg-goal-label">🏦 موجودی فعلی تو</div>
-              <div class="pg-goal-val green">${toFarsiDigits(g.viewerBankroll)} سکه</div>
+              <div class="pg-goal-val green">${toFarsiDigits(maxCoins)} سکه</div>
             </div>
           </div>
+
+          ${
+            bankrollStrip.length > 0
+              ? `
+            <div class="pg-wealth-strip-wrap">
+              <div class="pg-wealth-strip-title">💸 موجودی فعلی جمع (کی پولدارتره؟ 👀)</div>
+              <div class="pg-wealth-strip">
+                ${bankrollStrip
+                  .map((p, idx) => {
+                    const isMe = p.id === state.you;
+                    return `
+                      <span class="pg-wealth-pill ${idx === 0 ? 'rich' : ''} ${isMe ? 'me' : ''}">
+                        <span dir="ltr">@${escapeHtml(p.username)}</span>: <strong>${toFarsiDigits(p.bankroll)}</strong>
+                      </span>
+                    `;
+                  })
+                  .join('')}
+              </div>
+            </div>
+          `
+              : ''
+          }
+
           ${
             !hasTimer
               ? `<div class="pg-nolimit-note">⏳ بدون محدودیت زمانی — با انتخاب همه تمام می‌شه</div>`
@@ -228,7 +291,7 @@
             <div style="font-size: 1.5rem; margin-bottom: 6px;">🍿</div>
             <div style="font-weight: 800; color: #fde68a;">شما تماشاگر این دور هستید</div>
             <div style="font-size: 0.86rem; color: #cbd5e1; margin-top: 6px;">
-              بازیکنان دارن مخفیانه سکه‌هاشون رو بین صندوق و جیبشون تقسیم می‌کنن (${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} قفل شد)
+              بازیکنان دارن مخفیانه از موجودی‌شون تو صندوق می‌ذارن (${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} قفل شد)
             </div>
           </section>
         `
@@ -238,7 +301,7 @@
             <div class="pg-locked-badge">✅ انتخابت قفل شد! منتظر بقیه (${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)})</div>
             <div class="pg-locked-private">
               انتخاب مخفی تو: <strong>${toFarsiDigits(g.viewerContribution)} سکه در صندوق</strong> &nbsp;|&nbsp;
-              <strong>${toFarsiDigits(10 - g.viewerContribution)} سکه در جیب</strong>
+              <strong>${toFarsiDigits(Math.max(0, maxCoins - g.viewerContribution))} سکه باقی‌مانده در جیب</strong>
             </div>
             <div class="pg-locked-hint">
               تا وقتی همه قفل نکنن هیچ‌کس نمی‌فهمه چقدر گذاشتی 🤫
@@ -248,7 +311,7 @@
             : `
           <section class="card pg-allocator-card">
             <div class="card-title" style="margin-bottom: 10px;">
-              <span>🪙 ۱۰ سکه جدید این دور رو تقسیم کن</span>
+              <span>🪙 از موجودیت چقدر می‌ذاری تو صندوق؟</span>
               <span class="hub-pill-live">${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} قفل</span>
             </div>
 
@@ -256,49 +319,57 @@
               <div class="pg-split-box pot">
                 <div class="pg-split-label">💰 در صندوق مشترک</div>
                 <div id="pg-pot-num" class="pg-split-num">${toFarsiDigits(donated)}</div>
-                <div class="pg-split-unit">سکه</div>
+                <div id="pg-pot-pct" class="pg-split-unit">${toFarsiDigits(donatedPct)}٪ از موجودیت</div>
               </div>
               <div class="pg-split-box pocket">
-                <div class="pg-split-label">👛 در جیب خودت</div>
-                <div id="pg-pocket-num" class="pg-split-num">${toFarsiDigits(kept)}</div>
-                <div class="pg-split-unit">سکه (تضمینی)</div>
+                <div class="pg-split-label">👛 باقی‌مانده در جیب</div>
+                <div id="pg-pocket-num" class="pg-split-num">${toFarsiDigits(remaining)}</div>
+                <div class="pg-split-unit">سکه امن</div>
               </div>
             </div>
 
-            <div class="pg-slider-wrap">
-              <input
-                id="pg-amount-slider"
-                class="pg-slider"
-                type="range"
-                min="0"
-                max="10"
-                step="1"
-                value="${donated}"
-                aria-label="تعداد سکه برای صندوق مشترک"
-              />
-              <div class="pg-slider-labels">
-                <span>۰ (همه تو جیب)</span>
-                <span>۵ (متعادل)</span>
-                <span>۱۰ (همه تو صندوق)</span>
+            <div class="pg-stepper-row">
+              <button id="btn-pg-minus" type="button" class="pg-step-btn" aria-label="یک سکه کمتر">−۱</button>
+              <div class="pg-slider-wrap grow" style="margin-bottom: 0;">
+                <input
+                  id="pg-amount-slider"
+                  class="pg-slider"
+                  type="range"
+                  min="0"
+                  max="${maxCoins}"
+                  step="1"
+                  value="${donated}"
+                  aria-label="تعداد سکه برای صندوق مشترک"
+                />
               </div>
+              <button id="btn-pg-plus" type="button" class="pg-step-btn" aria-label="یک سکه بیشتر">+۱</button>
             </div>
 
-            <div class="pg-coin-pills" role="group" aria-label="انتخاب سریع تعداد سکه">
-              ${Array.from({ length: 11 }, (_, n) => {
+            <div class="pg-slider-labels" style="margin-bottom: 12px;">
+              <span>۰ (هیچی)</span>
+              <span>${toFarsiDigits(Math.round(maxCoins / 2))} (نصف)</span>
+              <span>${toFarsiDigits(maxCoins)} (کل موجودی)</span>
+            </div>
+
+            <div class="pg-pct-grid" role="group" aria-label="انتخاب سریع درصدی">
+              ${PCT_PRESETS.map((pct) => {
+                const coinVal = Math.round((maxCoins * pct) / 100);
+                const isActive = coinVal === donated;
                 return `
                   <button
                     type="button"
-                    class="pg-coin-pill ${n === donated ? 'active' : ''}"
-                    data-pg-coin="${n}"
+                    class="pg-pct-btn ${isActive ? 'active' : ''}"
+                    data-pg-pct-coins="${coinVal}"
                   >
-                    ${toFarsiDigits(n)}
+                    <span class="pg-pct-top">${toFarsiDigits(pct)}٪</span>
+                    <span class="pg-pct-sub">(${toFarsiDigits(coinVal)})</span>
                   </button>
                 `;
               }).join('')}
             </div>
 
             <div id="pg-preview-line" class="pg-preview-line">
-              در صندوق: <strong>${toFarsiDigits(donated)} سکه</strong> &nbsp;|&nbsp; در جیب خودت: <strong>${toFarsiDigits(kept)} سکه</strong>
+              در صندوق: <strong>${toFarsiDigits(donated)} سکه</strong> &nbsp;|&nbsp; باقی‌مانده در جیب: <strong>${toFarsiDigits(remaining)} سکه</strong>
             </div>
 
             <button id="btn-pg-lock" type="button" class="btn btn-green" style="min-height: 58px; font-size: 1.12rem;">
@@ -327,9 +398,12 @@
                         <span dir="ltr">@${escapeHtml(p.username)}</span>${isMe ? ' (شما)' : ''}${p.isHost ? ' 👑' : ''}
                       </span>
                     </div>
-                    <span class="sc-ready-pill ${p.locked ? 'yes' : 'no'}">
-                      ${p.locked ? '🔒 قفل شد' : '🤔 در حال انتخاب'}
-                    </span>
+                    <div class="row" style="gap: 8px;">
+                      <span class="sc-penalty-mini">${toFarsiDigits(p.bankroll)} 🪙</span>
+                      <span class="sc-ready-pill ${p.locked ? 'yes' : 'no'}">
+                        ${p.locked ? '🔒 قفل شد' : '🤔 در حال انتخاب'}
+                      </span>
+                    </div>
                   </div>
                 `;
               })
@@ -357,23 +431,28 @@
     ctx.bindLateJoinHandlers();
 
     const updateSelectionDom = (val) => {
-      const clamped = Math.max(0, Math.min(10, Math.round(Number(val) || 0)));
+      const clamped = Math.max(0, Math.min(maxCoins, Math.round(Number(val) || 0)));
       pg.selectedAmount = clamped;
-      const k = 10 - clamped;
+      const rem = maxCoins - clamped;
+      const pctNow = maxCoins > 0 ? Math.round((clamped / maxCoins) * 100) : 0;
+
       const potEl = document.getElementById('pg-pot-num');
+      const potPctEl = document.getElementById('pg-pot-pct');
       const pocketEl = document.getElementById('pg-pocket-num');
       const previewEl = document.getElementById('pg-preview-line');
       const sliderEl = document.getElementById('pg-amount-slider');
+
       if (potEl) potEl.textContent = toFarsiDigits(clamped);
-      if (pocketEl) pocketEl.textContent = toFarsiDigits(k);
+      if (potPctEl) potPctEl.textContent = `${toFarsiDigits(pctNow)}٪ از موجودیت`;
+      if (pocketEl) pocketEl.textContent = toFarsiDigits(rem);
       if (previewEl) {
-        previewEl.innerHTML = `در صندوق: <strong>${toFarsiDigits(clamped)} سکه</strong> &nbsp;|&nbsp; در جیب خودت: <strong>${toFarsiDigits(k)} سکه</strong>`;
+        previewEl.innerHTML = `در صندوق: <strong>${toFarsiDigits(clamped)} سکه</strong> &nbsp;|&nbsp; باقی‌مانده در جیب: <strong>${toFarsiDigits(rem)} سکه</strong>`;
       }
       if (sliderEl && Number(sliderEl.value) !== clamped) {
         sliderEl.value = String(clamped);
       }
-      document.querySelectorAll('[data-pg-coin]').forEach((b) => {
-        b.classList.toggle('active', Number(b.dataset.pgCoin) === clamped);
+      document.querySelectorAll('[data-pg-pct-coins]').forEach((b) => {
+        b.classList.toggle('active', Number(b.dataset.pgPctCoins) === clamped);
       });
     };
 
@@ -382,10 +461,26 @@
       slider.addEventListener('input', (e) => updateSelectionDom(e.target.value));
     }
 
-    document.querySelectorAll('[data-pg-coin]').forEach((btn) => {
+    const minusBtn = document.getElementById('btn-pg-minus');
+    if (minusBtn) {
+      minusBtn.addEventListener('click', () => {
+        ctx.ensureAudio();
+        updateSelectionDom(pg.selectedAmount - 1);
+      });
+    }
+
+    const plusBtn = document.getElementById('btn-pg-plus');
+    if (plusBtn) {
+      plusBtn.addEventListener('click', () => {
+        ctx.ensureAudio();
+        updateSelectionDom(pg.selectedAmount + 1);
+      });
+    }
+
+    document.querySelectorAll('[data-pg-pct-coins]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ctx.ensureAudio();
-        updateSelectionDom(btn.dataset.pgCoin);
+        updateSelectionDom(btn.dataset.pgPctCoins);
       });
     });
 
@@ -439,6 +534,9 @@
       ? '🏆 ورود به فینال گلدن بالز!'
       : '🏆 دیدن نتیجه نهایی';
 
+    const myDeltaCls =
+      my && my.netDelta > 0 ? 'pos' : my && my.netDelta < 0 ? 'neg' : 'flat';
+
     container.innerHTML = `
       <main class="screen">
         <div class="row" style="justify-content: space-between;">
@@ -467,7 +565,7 @@
             <div class="pg-outcome-emoji">💥</div>
             <div class="pg-outcome-title">صندوق سوخت!</div>
             <div class="pg-outcome-sub">
-              فقط ${toFarsiDigits(res.totalPot)} از ${toFarsiDigits(res.threshold)} سکه جمع شد — کل صندوق دود شد و سهم هر نفر <strong>۰ سکه</strong> شد!
+              فقط ${toFarsiDigits(res.totalPot)} از ${toFarsiDigits(res.threshold)} سکه جمع شد — هر کی سکه گذاشت، سکه‌هاش سوخت و سهم صندوق <strong>۰ سکه</strong> شد!
             </div>
           `
           }
@@ -488,7 +586,7 @@
             ></div>
           </div>
           <div class="pg-progress-meta">
-            <span>حد نصاب: ${toFarsiDigits(res.threshold)} سکه (${toFarsiDigits(res.participantCount)} نفر)</span>
+            <span>هدف: ${toFarsiDigits(res.targetPercentInt)}٪ از ${toFarsiDigits(res.totalRoomCoins)} سکه جمع</span>
             <span>ضریب: ${formatMultiplierFa(res.multiplier, toFarsiDigits)}</span>
           </div>
         </section>
@@ -496,25 +594,32 @@
         ${
           my
             ? `
-          <section class="card pg-personal-card">
-            <div class="card-title" style="margin-bottom: 8px;">
+          <section class="card pg-personal-card ${myDeltaCls}">
+            <div class="card-title" style="margin-bottom: 10px;">
               <span>🧾 صورت‌حساب شخصی تو این دور</span>
-              <span class="pg-gain-pill">+${toFarsiDigits(my.roundGain)} سکه</span>
+              <span class="pg-delta-pill ${myDeltaCls}">
+                تغییر خالص: ${formatSignedDeltaFa(my.netDelta, toFarsiDigits)}
+              </span>
             </div>
-            <div class="pg-personal-formula">
-              <div class="pg-formula-part">
-                <span class="pg-formula-label">نگه داشتی</span>
-                <span class="pg-formula-val">${toFarsiDigits(my.kept)}</span>
+            <div class="pg-ledger-flow">
+              <div class="pg-ledger-item">
+                <span class="pg-formula-label">موجودی قبل</span>
+                <span class="pg-formula-val">${toFarsiDigits(my.startingBankroll)}</span>
               </div>
-              <span class="pg-formula-op">+</span>
-              <div class="pg-formula-part">
+              <span class="pg-ledger-arrow">←</span>
+              <div class="pg-ledger-item">
+                <span class="pg-formula-label">گذاشتی</span>
+                <span class="pg-formula-val neg-soft">-${toFarsiDigits(my.donated)}</span>
+              </div>
+              <span class="pg-ledger-arrow">+</span>
+              <div class="pg-ledger-item">
                 <span class="pg-formula-label">سهم صندوق</span>
-                <span class="pg-formula-val ${res.potSucceeded ? 'gold' : 'muted'}">${toFarsiDigits(my.sharePerPlayer)}</span>
+                <span class="pg-formula-val ${res.potSucceeded ? 'gold' : 'muted'}">+${toFarsiDigits(my.sharePerPlayer)}</span>
               </div>
-              <span class="pg-formula-op">=</span>
-              <div class="pg-formula-part total">
-                <span class="pg-formula-label">مجموع این دور</span>
-                <span class="pg-formula-val green">+${toFarsiDigits(my.roundGain)}</span>
+              <span class="pg-ledger-arrow">=</span>
+              <div class="pg-ledger-item total">
+                <span class="pg-formula-label">موجودی جدید</span>
+                <span class="pg-formula-val green">${toFarsiDigits(my.newBankroll)}</span>
               </div>
             </div>
             ${
@@ -577,17 +682,18 @@
               ${res.fullBreakdown
                 .map((r) => {
                   const isMe = r.playerId === state.you;
+                  const deltaCls = r.netDelta > 0 ? 'pos' : r.netDelta < 0 ? 'neg' : 'flat';
                   return `
-                    <div class="pg-full-row ${r.donated === 0 ? 'zero' : r.donated >= 8 ? 'generous' : ''}">
+                    <div class="pg-full-row ${r.donated === 0 ? 'zero' : r.donatedPct >= 70 ? 'generous' : ''}">
                       <div>
                         <div style="font-weight: 800; font-size: 0.94rem;">
                           <span dir="ltr">@${escapeHtml(r.username)}</span>${isMe ? ' (شما)' : ''}
                         </div>
                         <div class="lb-meta">
-                          صندوق: ${toFarsiDigits(r.donated)} • جیب: ${toFarsiDigits(r.kept)}
+                          گذاشت: ${toFarsiDigits(r.donated)} از ${toFarsiDigits(r.startingBankroll)} (${toFarsiDigits(r.donatedPct)}٪) • موجودی جدید: ${toFarsiDigits(r.newBankroll)}
                         </div>
                       </div>
-                      <div class="pg-full-gain">+${toFarsiDigits(r.roundGain)} سکه</div>
+                      <div class="pg-full-delta ${deltaCls}">${formatSignedDeltaFa(r.netDelta, toFarsiDigits)}</div>
                     </div>
                   `;
                 })
@@ -600,23 +706,23 @@
 
         <section class="card">
           <div class="card-title" style="margin-bottom: 10px;">
-            <span>📊 توزیع ناشناس انتخاب‌ها</span>
+            <span>📊 توزیع ناشناس (بر اساس درصد موجودی هر نفر)</span>
           </div>
           <div class="pg-dist-grid">
             <div class="pg-dist-tile zero">
-              <div class="pg-dist-range">۰ سکه</div>
+              <div class="pg-dist-range">۰ سکه (۰٪)</div>
               <div class="pg-dist-count">${toFarsiDigits(res.distribution.zero)} نفر</div>
             </div>
             <div class="pg-dist-tile low">
-              <div class="pg-dist-range">۱ تا ۴</div>
+              <div class="pg-dist-range">کم (۱–۳۹٪)</div>
               <div class="pg-dist-count">${toFarsiDigits(res.distribution.low)} نفر</div>
             </div>
             <div class="pg-dist-tile mid">
-              <div class="pg-dist-range">۵ تا ۷</div>
+              <div class="pg-dist-range">متوسط (۴۰–۶۹٪)</div>
               <div class="pg-dist-count">${toFarsiDigits(res.distribution.mid)} نفر</div>
             </div>
             <div class="pg-dist-tile high">
-              <div class="pg-dist-range">۸ تا ۱۰</div>
+              <div class="pg-dist-range">دست‌ودلباز (۷۰–۱۰۰٪)</div>
               <div class="pg-dist-count">${toFarsiDigits(res.distribution.high)} نفر</div>
             </div>
           </div>

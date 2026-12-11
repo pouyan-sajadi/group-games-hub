@@ -1,10 +1,9 @@
 -- ============================================================================
 -- Group Games Hub — Supabase PostgreSQL Schema
 -- Lightweight member profiles, multi-game session history, and leaderboards.
--- Run this once in the Supabase SQL Editor.
+-- Server-side writes use SUPABASE_SERVICE_ROLE_KEY; public/anon API access
+-- is locked down via RLS + revoked grants.
 -- ============================================================================
-
-create extension if not exists pgcrypto;
 
 -- 1. Members (frictionless username-based profiles for friend gatherings)
 create table if not exists public.members (
@@ -46,6 +45,7 @@ create table if not exists public.session_participants (
 );
 
 -- Helpful Indexes
+-- Note: unique(session_id, member_id) already indexes leading column session_id.
 create index if not exists idx_members_last_seen_at
   on public.members (last_seen_at desc);
 
@@ -58,9 +58,6 @@ create index if not exists idx_game_sessions_room_code
 create index if not exists idx_session_participants_member_id
   on public.session_participants (member_id);
 
-create index if not exists idx_session_participants_session_id
-  on public.session_participants (session_id);
-
 create index if not exists idx_session_participants_metrics_gin
   on public.session_participants using gin (metrics);
 
@@ -69,7 +66,8 @@ create index if not exists idx_session_participants_metrics_gin
 create or replace function public.sync_member_stats_on_participant_insert()
 returns trigger
 language plpgsql
-security definer
+security invoker
+set search_path = ''
 as $$
 begin
   update public.members
@@ -84,14 +82,18 @@ begin
 end;
 $$;
 
+revoke execute on function public.sync_member_stats_on_participant_insert()
+  from public, anon, authenticated;
+
 drop trigger if exists trg_sync_member_stats on public.session_participants;
 create trigger trg_sync_member_stats
   after insert on public.session_participants
   for each row
   execute function public.sync_member_stats_on_participant_insert();
 
--- Cross-Game Member Leaderboard View
-create or replace view public.member_leaderboard as
+-- Cross-Game Member Leaderboard View (security_invoker respects caller RLS)
+create or replace view public.member_leaderboard
+with (security_invoker = true) as
 with game_counts as (
   select
     sp.member_id,
@@ -130,8 +132,9 @@ order by
   m.total_games_played desc,
   m.total_seconds_played desc;
 
--- Per-Game Breakdown View (ready for individual game scoreboards)
-create or replace view public.game_leaderboard as
+-- Per-Game Breakdown View (security_invoker respects caller RLS)
+create or replace view public.game_leaderboard
+with (security_invoker = true) as
 select
   gs.game_type,
   m.id as member_id,
@@ -148,7 +151,15 @@ join public.game_sessions gs on gs.id = sp.session_id
 join public.members m on m.id = sp.member_id
 group by gs.game_type, m.id, m.username, m.display_name;
 
--- Row Level Security (server writes via SUPABASE_SERVICE_ROLE_KEY bypass RLS)
+-- Row Level Security & Least-Privilege Grants
+-- Backend server writes via SUPABASE_SERVICE_ROLE_KEY (which bypasses RLS).
+-- Public/anon and authenticated browser roles have no direct table/view access.
 alter table public.members enable row level security;
 alter table public.game_sessions enable row level security;
 alter table public.session_participants enable row level security;
+
+revoke all on table public.members from anon, authenticated;
+revoke all on table public.game_sessions from anon, authenticated;
+revoke all on table public.session_participants from anon, authenticated;
+revoke all on table public.member_leaderboard from anon, authenticated;
+revoke all on table public.game_leaderboard from anon, authenticated;

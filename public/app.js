@@ -566,7 +566,7 @@
         }
 
         if (window.StopClockUI && typeof window.StopClockUI.onStateUpdate === 'function') {
-          window.StopClockUI.onStateUpdate(prevPhase, state, getStopClockCtx());
+          window.StopClockUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
         }
 
         if (msg.lastAction && isActiveMe) {
@@ -2177,8 +2177,9 @@
             </p>
             <div class="sc-lobby-rules">
               <div class="sc-lobby-rule-item">💥 هر کی دیرتر از زمان بزنه حذف می‌شه!</div>
-              <div class="sc-lobby-rule-item">🎯 هر چی نزدیک‌تر به صفر بزنی، جریمه کمتری می‌گیری!</div>
-              <div class="sc-lobby-rule-item">🏆 آخرین بازمانده قهرمان بازیه!</div>
+              <div class="sc-lobby-rule-item">📉 اگه همه به‌موقع بزنن، نفر آخر جدول (بدترین زمان) حذف می‌شه!</div>
+              <div class="sc-lobby-rule-item">🔔 هر کی دکمه رو بزنه صداش پخش می‌شه تا فشار رو بالا ببره!</div>
+              <div class="sc-lobby-rule-item">🏆 هر دور میزبان زمان جدید می‌ده تا آخرین بازمانده قهرمان بشه!</div>
             </div>
           </section>
         `

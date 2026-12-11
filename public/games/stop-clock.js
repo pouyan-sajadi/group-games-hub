@@ -9,10 +9,12 @@
     blindCuePlayed: false,
     hitSubmittedKey: null,
     draftTargetStr: '',
-    lastServerTarget: null,
+    lastServerTarget: undefined,
     lastKnownPhase: null,
     lastRevealKey: null,
     lastClockDisplayKey: null,
+    lastPeerEventKey: null,
+    lastPeerPingAt: 0,
   };
 
   function getVisibleCountdownState(targetSeconds, elapsedMs) {
@@ -52,6 +54,10 @@
       play(620, 0.08, 'sine', 0.22, 0);
       play(930, 0.12, 'sine', 0.2, 0.06);
       if (navigator.vibrate) navigator.vibrate(40);
+    } else if (kind === 'peer_hit') {
+      play(987.77, 0.085, 'triangle', 0.28, 0);
+      play(659.25, 0.14, 'sine', 0.24, 0.065);
+      if (navigator.vibrate) navigator.vibrate(25);
     } else if (kind === 'survive') {
       play(523.25, 0.1, 'sine', 0.2, 0);
       play(659.25, 0.12, 'sine', 0.2, 0.09);
@@ -84,10 +90,12 @@
     sc.blindCuePlayed = false;
     sc.hitSubmittedKey = null;
     sc.draftTargetStr = '';
-    sc.lastServerTarget = null;
+    sc.lastServerTarget = undefined;
     sc.lastKnownPhase = null;
     sc.lastRevealKey = null;
     sc.lastClockDisplayKey = null;
+    sc.lastPeerEventKey = null;
+    sc.lastPeerPingAt = 0;
   }
 
   function syncRoundTiming(game, serverOffsetMs) {
@@ -107,6 +115,8 @@
       sc.blindCuePlayed = false;
       sc.hitSubmittedKey = null;
       sc.lastClockDisplayKey = null;
+      sc.lastPeerEventKey = null;
+      sc.lastPeerPingAt = 0;
     }
   }
 
@@ -193,7 +203,7 @@
     ctx.sendWS({ type: 'sc_hit', clientElapsedMs });
   }
 
-  function onStateUpdate(prevPhase, nextState, ctx) {
+  function onStateUpdate(prevPhase, nextState, ctx, rawMsg) {
     const g = nextState && nextState.game;
     if (!g || g.gameType !== 'stop-clock') {
       cleanup();
@@ -204,10 +214,19 @@
       stopLoop();
       if (sc.lastServerTarget !== g.targetSeconds) {
         sc.lastServerTarget = g.targetSeconds;
-        sc.draftTargetStr = String(g.targetSeconds);
+        sc.draftTargetStr = g.targetSeconds !== null && g.targetSeconds !== undefined ? String(g.targetSeconds) : '';
       }
     } else if (g.phase === 'round_active') {
       syncRoundTiming(g, nextState.serverOffsetMs);
+      const ev = rawMsg && rawMsg.scEvent;
+      if (ev && ev.type === 'player_hit' && ev.by !== nextState.you) {
+        const evKey = `${ev.by}:${ev.at}`;
+        if (sc.lastPeerEventKey !== evKey) {
+          sc.lastPeerEventKey = evKey;
+          sc.lastPeerPingAt = Date.now();
+          playScSound(ctx, 'peer_hit');
+        }
+      }
     } else {
       stopLoop();
     }
@@ -217,10 +236,8 @@
       if (g.phase === 'round_reveal' && g.lastRoundResult) {
         const res = g.lastRoundResult;
         const myRes = (res.results || []).find((r) => r.playerId === nextState.you);
-        if (res.allBusted) {
-          playScSound(ctx, 'bust');
-        } else if (myRes) {
-          playScSound(ctx, myRes.overTime ? 'bust' : 'survive');
+        if (myRes) {
+          playScSound(ctx, myRes.eliminatedThisRound || myRes.overTime ? 'bust' : 'survive');
         } else {
           playScSound(ctx, 'tick');
         }
@@ -252,6 +269,8 @@
     const g = state.game;
     const isHost = state.you === state.room.hostId;
     const T = g.targetSeconds;
+    const hasTarget = typeof T === 'number' && Number.isInteger(T) && T >= 3 && T <= 300;
+    const prevT = g.previousTargetSeconds;
     const aliveList = g.aliveRanking || [];
     const eliminatedList = g.eliminatedList || [];
 
@@ -260,12 +279,13 @@
     const selStart = wasInputFocused ? activeEl.selectionStart : null;
     const selEnd = wasInputFocused ? activeEl.selectionEnd : null;
 
-    if (!sc.draftTargetStr) sc.draftTargetStr = String(T);
-
-    const visibleHint =
-      T >= 10
-        ? `✨ اعداد ${toFarsiDigits(T)}، ${toFarsiDigits(T - 1)}، ${toFarsiDigits(T - 2)}، ${toFarsiDigits(T - 3)} نشون داده می‌شن و بعد ساعت مخفی می‌شه!`
-        : `🔥 زیر ۱۰ ثانیه! عدد ${toFarsiDigits(T)} فقط لحظه شروع دیده می‌شه و بلافاصله مخفی می‌شه!`;
+    const visibleHint = !hasTarget
+      ? prevT !== null && prevT !== undefined
+        ? `🔄 دور قبل ${toFarsiDigits(prevT)} ثانیه بود — برای این دور یک زمان جدید انتخاب کن!`
+        : '🎯 میزبان باید زمان این دور (۳ تا ۳۰۰ ثانیه) رو انتخاب کنه!'
+      : T >= 10
+      ? `✨ اعداد ${toFarsiDigits(T)}، ${toFarsiDigits(T - 1)}، ${toFarsiDigits(T - 2)}، ${toFarsiDigits(T - 3)} نشون داده می‌شن و بعد ساعت مخفی می‌شه!`
+      : `🔥 زیر ۱۰ ثانیه! عدد ${toFarsiDigits(T)} فقط لحظه شروع دیده می‌شه و بلافاصله مخفی می‌شه!`;
 
     container.innerHTML = `
       <main class="screen">
@@ -282,23 +302,27 @@
         <section class="card sc-target-card">
           <div class="card-title" style="margin-bottom: 10px;">
             <span>🎯 زمان شمارش معکوس این دور</span>
-            <span class="sc-target-badge">${toFarsiDigits(T)} ثانیه</span>
+            <span class="sc-target-badge ${hasTarget ? '' : 'pending'}">
+              ${hasTarget ? `${toFarsiDigits(T)} ثانیه` : 'انتخاب نشده'}
+            </span>
           </div>
 
           ${
             isHost
               ? `
             <div class="sc-preset-grid">
-              ${PRESET_SECONDS.map(
-                (sec) => `
+              ${PRESET_SECONDS.map((sec) => {
+                const isPrev = prevT === sec;
+                return `
                 <button
                   type="button"
-                  class="seg-btn ${T === sec ? 'active' : ''}"
+                  class="seg-btn ${T === sec ? 'active' : ''} ${isPrev ? 'sc-preset-prev' : ''}"
                   data-sc-preset="${sec}"
+                  ${isPrev ? 'disabled' : ''}
                 >
-                  ${toFarsiDigits(sec)} ثانیه
-                </button>`
-              ).join('')}
+                  ${toFarsiDigits(sec)} ثانیه${isPrev ? ' (دور قبل)' : ''}
+                </button>`;
+              }).join('')}
             </div>
 
             <div class="row" style="margin-top: 12px;">
@@ -318,12 +342,21 @@
             </div>
             <div class="sc-rule-note" style="margin-top: 10px;">${visibleHint}</div>
           `
-              : `
+              : hasTarget
+              ? `
             <div class="sc-host-target-display">
               <div class="sc-host-target-num">${toFarsiDigits(T)}</div>
               <div class="sc-host-target-unit">ثانیه</div>
             </div>
             <div class="sc-rule-note" style="margin-top: 10px;">${visibleHint}</div>
+          `
+              : `
+            <div class="sc-waiting-target">
+              <div style="font-size: 1.8rem; margin-bottom: 6px;">⏳</div>
+              <div style="font-weight: 800; color: #fde68a;">
+                منتظریم میزبان یک زمان جدید برای دور ${toFarsiDigits(g.roundNumber)} انتخاب کنه...
+              </div>
+            </div>
           `
           }
         </section>
@@ -335,8 +368,15 @@
             id="btn-sc-ready"
             class="btn ${g.viewerReady ? 'sc-btn-ready-on' : 'btn-green'}"
             style="min-height: 62px; font-size: 1.15rem;"
+            ${!hasTarget ? 'disabled' : ''}
           >
-            ${g.viewerReady ? '✅ آماده هستی! (برای لغو بزن)' : '✅ آماده‌ام!'}
+            ${
+              !hasTarget
+                ? '⏳ منتظر انتخاب زمان توسط میزبان...'
+                : g.viewerReady
+                ? '✅ آماده هستی! (برای لغو بزن)'
+                : '✅ آماده‌ام!'
+            }
           </button>
         `
             : `
@@ -405,7 +445,7 @@
           isHost
             ? `
           <div class="row">
-            <button id="btn-sc-force-start" class="btn btn-secondary btn-sm grow" style="min-height: 44px;">
+            <button id="btn-sc-force-start" class="btn btn-secondary btn-sm grow" style="min-height: 44px;" ${!hasTarget ? 'disabled' : ''}>
               ⚡ شروع دستی دور
             </button>
             ${
@@ -430,6 +470,7 @@
     const readyBtn = document.getElementById('btn-sc-ready');
     if (readyBtn) {
       readyBtn.addEventListener('click', () => {
+        if (!hasTarget) return;
         ctx.ensureAudio();
         ctx.sendWS({ type: 'sc_ready' });
       });
@@ -440,11 +481,16 @@
         const val = Number(String(sc.draftTargetStr || '').trim());
         if (!Number.isInteger(val) || val < 3 || val > 300) {
           ctx.showToast('عدد باید بین ۳ تا ۳۰۰ ثانیه باشد');
-          sc.draftTargetStr = String(g.targetSeconds);
+          sc.draftTargetStr = hasTarget ? String(g.targetSeconds) : '';
           const inp = document.getElementById('sc-target-input');
           if (inp) inp.value = sc.draftTargetStr;
           return;
         }
+        if (prevT !== null && prevT !== undefined && val === prevT) {
+          ctx.showToast(`دور قبل ${toFarsiDigits(prevT)} ثانیه بود — یک عدد جدید انتخاب کن!`);
+          return;
+        }
+        ctx.ensureAudio();
         ctx.sendWS({ type: 'sc_set_target', seconds: val });
       };
 
@@ -452,6 +498,7 @@
         btn.addEventListener('click', () => {
           const sec = Number(btn.dataset.scPreset);
           sc.draftTargetStr = String(sec);
+          ctx.ensureAudio();
           ctx.sendWS({ type: 'sc_set_target', seconds: sec });
         });
       });
@@ -508,6 +555,7 @@
     const elapsedMs = Math.max(0, performance.now() - sc.localRoundStartPerf);
     const vis = getVisibleCountdownState(g.targetSeconds, elapsedMs);
     const hasHit = g.viewerHasHit || sc.hitSubmittedKey === sc.activeRoundKey;
+    const isFreshPeerPing = sc.lastPeerPingAt > 0 && Date.now() - sc.lastPeerPingAt < 2400;
 
     container.innerHTML = `
       <main class="screen sc-active-screen">
@@ -523,7 +571,7 @@
         </div>
 
         <section class="sc-clock-stage">
-          <div id="sc-clock-orb" class="sc-clock-orb ${vis.visible ? 'visible' : 'blind'}">
+          <div id="sc-clock-orb" class="sc-clock-orb ${vis.visible ? 'visible' : 'blind'} ${isFreshPeerPing ? 'sc-orb-peer-pulse' : ''}">
             <div class="sc-clock-ring"></div>
             <div id="sc-clock-display" class="sc-clock-num">
               ${vis.visible ? toFarsiDigits(vis.value) : '؟؟'}
@@ -538,6 +586,16 @@
                 : 'ساعت مخفی شد! تو ذهنت بشمار و به‌موقع استاپ بزن...'
             }
           </div>
+          ${
+            g.hitCount > 0 && !hasHit && g.viewerAlive
+              ? `
+            <div class="sc-peer-ping ${isFreshPeerPing ? 'flash' : ''}">
+              🔔 ${isFreshPeerPing ? 'یک نفر الان استاپ زد!' : 'تا الان استاپ زدن:'}
+              <strong>${toFarsiDigits(g.hitCount)} از ${toFarsiDigits(g.aliveCount)} نفر</strong>
+            </div>
+          `
+              : ''
+          }
         </section>
 
         ${
@@ -612,11 +670,18 @@
     const eliminatedList = g.eliminatedList || [];
 
     let bannerClass = 'sc-banner-safe';
-    let bannerText = '👏 آفرین! همه به‌موقع زدن — این دور کسی حذف نشد!';
+    let bannerText = '👏 دور تمرینی ثبت شد!';
 
-    if (res.allBusted) {
-      bannerClass = 'sc-banner-allbust';
-      bannerText = '💥 همه از زمان رد شدن! این دور کسی حذف نشد — دوباره امتحان کنین!';
+    if (res.eliminationMode === 'worst_leaderboard') {
+      bannerClass = res.canFinishGame ? 'sc-banner-win' : 'sc-banner-elim';
+      bannerText = `📉 همه به‌موقع زدن! <span dir="ltr">@${escapeHtml(res.worstEliminatedUsername)}</span> در انتهای جدول (بدترین زمان) حذف شد!${
+        res.canFinishGame ? ' 🏆 قهرمان مشخص شد!' : ''
+      }`;
+    } else if (res.eliminationMode === 'all_bust_worst') {
+      bannerClass = res.canFinishGame ? 'sc-banner-win' : 'sc-banner-allbust';
+      bannerText = `💥 همه از زمان رد شدن! <span dir="ltr">@${escapeHtml(res.worstEliminatedUsername)}</span> در انتهای جدول (بدترین زمان) حذف شد!${
+        res.canFinishGame ? ' 🏆 قهرمان مشخص شد!' : ''
+      }`;
     } else if (res.canFinishGame) {
       bannerClass = 'sc-banner-win';
       bannerText = '🏆 فقط یک نفر باقی موند! قهرمان بازی مشخص شد!';
@@ -651,32 +716,51 @@
             ${(res.results || [])
               .map((r, idx) => {
                 const isMe = r.playerId === state.you;
-                const rowCls = r.overTime ? 'busted' : idx === 0 ? 'best' : 'safe';
+                const isElim = Boolean(r.eliminatedThisRound);
+                const rowCls = isElim || r.overTime ? 'busted' : idx === 0 ? 'best' : 'safe';
                 const timeText = r.didNotHit
                   ? 'وقت تموم شد'
                   : `${formatSecFa(r.elapsedSec, toFarsiDigits)} ثانیه`;
 
                 let diffText = '';
                 if (!r.overTime) {
-                  diffText =
+                  const baseEarly =
                     r.absDiffSec === 0
                       ? 'دقیقاً روی زمان! 🎯'
-                      : `${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه زودتر ✅`;
-                } else if (r.didNotHit) {
-                  diffText = res.allBusted ? 'نزد (+۲۰٪) 💥' : 'نزد (+۲۰٪) 💥 حذف!';
-                } else if (r.signedDiffSec === 0) {
-                  diffText = res.allBusted ? 'چند میلی‌ثانیه دیرتر 💥' : 'چند میلی‌ثانیه دیرتر 💥 حذف!';
+                      : `${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه زودتر`;
+                  diffText = isElim
+                    ? `${baseEarly} 📉 انتهای جدول — حذف!`
+                    : `${baseEarly} ✅`;
                 } else {
-                  diffText = `+${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه دیرتر ${
-                    res.allBusted ? '💥' : '💥 حذف!'
-                  }`;
+                  const baseLate = r.didNotHit
+                    ? 'نزد (+۲۰٪)'
+                    : r.signedDiffSec === 0
+                    ? 'چند میلی‌ثانیه دیرتر'
+                    : `+${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه دیرتر`;
+                  if (r.eliminationReason === 'all_bust_worst') {
+                    diffText = `${baseLate} 💥 انتهای جدول — حذف!`;
+                  } else if (isElim) {
+                    diffText = `${baseLate} 💥 حذف!`;
+                  } else {
+                    diffText = `${baseLate} 💥 (جان سالم به در برد)`;
+                  }
                 }
+
+                const leadIcon = isElim
+                  ? r.eliminationReason === 'worst_leaderboard'
+                    ? '📉 '
+                    : '💥 '
+                  : !r.overTime && idx === 0
+                  ? '🎯 '
+                  : r.overTime
+                  ? '⚠️ '
+                  : '✅ ';
 
                 return `
                   <div class="sc-result-row ${rowCls}">
                     <div>
                       <div style="font-weight: 800; font-size: 0.95rem;">
-                        ${!r.overTime && idx === 0 ? '🎯 ' : r.overTime ? '💥 ' : '✅ '}
+                        ${leadIcon}
                         <span dir="ltr">@${escapeHtml(r.username)}</span>${isMe ? ' (شما)' : ''}
                       </div>
                       <div class="sc-result-diff">${diffText}</div>

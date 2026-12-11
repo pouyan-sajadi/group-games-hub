@@ -1924,3 +1924,48 @@ html.fh-portrait .forehead-screen {
   background: linear-gradient(145deg, rgba(245, 158, 11, 0.3), rgba(124, 58, 237, 0.25), rgba(15, 23, 42, 0.94));
   border-color: rgba(251, 191, 36, 0.6);
 }
+
+.sc-target-badge.pending {
+  background: rgba(148, 163, 184, 0.16);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.sc-preset-prev {
+  opacity: 0.4;
+  text-decoration: line-through;
+  font-size: 0.78rem;
+}
+
+.sc-waiting-target {
+  text-align: center;
+  padding: 18px 12px;
+  border-radius: 14px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px dashed rgba(251, 191, 36, 0.4);
+}
+
+.sc-peer-ping {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fef3c7;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.sc-peer-ping.flash {
+  background: rgba(244, 63, 94, 0.26);
+  border-color: rgba(251, 113, 133, 0.75);
+  color: #fff;
+  animation: popIn 0.25s ease;
+}
+
+.sc-orb-peer-pulse {
+  box-shadow: 0 0 64px rgba(244, 63, 94, 0.55), inset 0 0 28px rgba(15, 23, 42, 0.85) !important;
+  border-color: rgba(251, 113, 133, 0.85) !important;
+}

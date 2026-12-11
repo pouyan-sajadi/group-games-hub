@@ -58,7 +58,8 @@ class StopClockGame {
     this.gameStartedAt = null;
     this.initialPlayerCount = 0;
     this.roundNumber = 0;
-    this.targetSeconds = 20;
+    this.targetSeconds = null;
+    this.previousTargetSeconds = null;
 
     // playerId -> { id, username, alive, totalPenalty, roundsSurvived, eliminatedRound }
     this.playersState = new Map();
@@ -176,9 +177,8 @@ class StopClockGame {
     this.gameCompletedEmitted = false;
     this.initialPlayerCount = players.length;
     this.roundNumber = 1;
-    if (!this._isValidTarget(this.targetSeconds)) {
-      this.targetSeconds = 20;
-    }
+    this.targetSeconds = null;
+    this.previousTargetSeconds = null;
 
     this.playersState.clear();
     this.readySet.clear();
@@ -219,6 +219,9 @@ class StopClockGame {
     if (!this._isValidTarget(parsed)) {
       return { error: 'زمان انتخابی باید عددی صحیح بین ۳ تا ۳۰۰ ثانیه باشد.' };
     }
+    if (this.previousTargetSeconds !== null && parsed === this.previousTargetSeconds) {
+      return { error: 'برای دور جدید باید یک زمان متفاوت با دور قبل انتخاب کنی!' };
+    }
 
     if (this.targetSeconds !== parsed) {
       this.targetSeconds = parsed;
@@ -230,6 +233,7 @@ class StopClockGame {
 
   toggleReady(playerId) {
     if (this.phase !== 'round_setup') return;
+    if (!this._isValidTarget(this.targetSeconds)) return;
     const ps = this.playersState.get(playerId);
     if (!ps || !ps.alive) return;
 
@@ -261,7 +265,7 @@ class StopClockGame {
     if (this.phase !== 'round_setup') return { error: 'دور در حالت آماده‌سازی نیست.' };
     if (playerId !== this.room.hostId) return { error: 'فقط میزبان می‌تواند دور را دستی شروع کند.' };
     if (!this._isValidTarget(this.targetSeconds)) {
-      return { error: 'زمان انتخابی باید بین ۳ تا ۳۰۰ ثانیه باشد.' };
+      return { error: 'ابتدا باید یک زمان جدید برای این دور انتخاب کنی!' };
     }
     if (this._getAlivePlayers().length === 0) {
       return { error: 'بازیکن فعالی باقی نمانده است.' };
@@ -315,7 +319,15 @@ class StopClockGame {
     if (allHit) {
       this._finishRound();
     } else {
-      this.broadcast();
+      this.broadcast({
+        scEvent: {
+          type: 'player_hit',
+          by: playerId,
+          hitCount: this.roundHits.size,
+          aliveCount: alivePlayers.length,
+          at: now,
+        },
+      });
     }
   }
 
@@ -346,29 +358,74 @@ class StopClockGame {
         absDiffSec,
         overTime,
         didNotHit,
+        eliminatedThisRound: false,
+        eliminationReason: null,
       };
     });
 
-    const survivors = evaluated.filter((e) => !e.overTime);
-    const allBusted = evaluated.length > 0 && survivors.length === 0;
-
-    const eliminatedIds = [];
-    const survivorIds = [];
-
+    // Update cumulative penalty for every participant in this round
     for (const e of evaluated) {
       e.ps.username = e.username;
       e.ps.totalPenalty = round2(e.ps.totalPenalty + e.absDiffSec);
+    }
 
-      if (allBusted) {
-        // All-bust protection: nobody gets eliminated, penalty still updates cleanly
+    const onTimeEntries = evaluated.filter((e) => !e.overTime);
+    const overTimeEntries = evaluated.filter((e) => e.overTime);
+    const allBusted = evaluated.length > 0 && onTimeEntries.length === 0;
+
+    const eliminatedIds = [];
+    const survivorIds = [];
+    let eliminationMode = 'none'; // 'overtime' | 'worst_leaderboard' | 'all_bust_worst' | 'solo'
+    let worstEliminatedUsername = null;
+
+    if (evaluated.length <= 1) {
+      // 1-player solo testing mode: never auto-eliminate the solo tester
+      eliminationMode = 'solo';
+      for (const e of evaluated) {
+        if (!e.overTime) e.ps.roundsSurvived += 1;
         survivorIds.push(e.playerId);
-      } else if (e.overTime) {
-        e.ps.alive = false;
-        e.ps.eliminatedRound = this.roundNumber;
-        eliminatedIds.push(e.playerId);
-      } else {
-        e.ps.roundsSurvived += 1;
-        survivorIds.push(e.playerId);
+      }
+    } else if (overTimeEntries.length > 0 && onTimeEntries.length > 0) {
+      // One or more players busted while at least one survived on time -> over-time players eliminate
+      eliminationMode = 'overtime';
+      for (const e of evaluated) {
+        if (e.overTime) {
+          e.ps.alive = false;
+          e.ps.eliminatedRound = this.roundNumber;
+          e.eliminatedThisRound = true;
+          e.eliminationReason = 'overtime';
+          eliminatedIds.push(e.playerId);
+        } else {
+          e.ps.roundsSurvived += 1;
+          survivorIds.push(e.playerId);
+        }
+      }
+    } else {
+      // Either everyone stayed on time OR everyone busted ->
+      // Eliminate the single player at the very end of the leaderboard (worst cumulative penalty / worst time)
+      eliminationMode = allBusted ? 'all_bust_worst' : 'worst_leaderboard';
+      const sortedWorstFirst = [...evaluated].sort(
+        (a, b) =>
+          b.ps.totalPenalty - a.ps.totalPenalty ||
+          b.absDiffSec - a.absDiffSec ||
+          Number(b.didNotHit) - Number(a.didNotHit) ||
+          a.ps.roundsSurvived - b.ps.roundsSurvived ||
+          b.username.localeCompare(a.username)
+      );
+      const worst = sortedWorstFirst[0];
+      worstEliminatedUsername = worst ? worst.username : null;
+
+      for (const e of evaluated) {
+        if (worst && e.playerId === worst.playerId) {
+          e.ps.alive = false;
+          e.ps.eliminatedRound = this.roundNumber;
+          e.eliminatedThisRound = true;
+          e.eliminationReason = eliminationMode;
+          eliminatedIds.push(e.playerId);
+        } else {
+          e.ps.roundsSurvived += 1;
+          survivorIds.push(e.playerId);
+        }
       }
     }
 
@@ -382,7 +439,8 @@ class StopClockGame {
         absDiffSec: e.absDiffSec,
         overTime: e.overTime,
         didNotHit: e.didNotHit,
-        eliminatedThisRound: e.overTime && !allBusted,
+        eliminatedThisRound: e.eliminatedThisRound,
+        eliminationReason: e.eliminationReason,
         totalPenaltyAfter: e.ps.totalPenalty,
       }))
       .sort((a, b) => {
@@ -402,6 +460,8 @@ class StopClockGame {
       targetSeconds: this.targetSeconds,
       maxDurationSec,
       allBusted,
+      eliminationMode,
+      worstEliminatedUsername,
       results,
       eliminatedIds,
       survivorIds,
@@ -425,6 +485,8 @@ class StopClockGame {
 
     if (playerId !== this.room.hostId) return;
 
+    this.previousTargetSeconds = this.targetSeconds;
+    this.targetSeconds = null;
     this.roundNumber += 1;
     this.readySet.clear();
     this.roundHits.clear();
@@ -552,6 +614,8 @@ class StopClockGame {
 
     this.phase = 'lobby';
     this.roundNumber = 0;
+    this.targetSeconds = null;
+    this.previousTargetSeconds = null;
     this.playersState.clear();
     this.readySet.clear();
     this.roundHits.clear();
@@ -576,6 +640,7 @@ class StopClockGame {
       phase: this.phase,
       roundNumber: this.roundNumber,
       targetSeconds: this.targetSeconds,
+      previousTargetSeconds: this.previousTargetSeconds,
       initialPlayerCount: this.initialPlayerCount,
       roundStartedAt: this.roundStartedAt,
       roundEndsAt: this.roundEndsAt,

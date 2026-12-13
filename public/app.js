@@ -520,7 +520,13 @@
         if (typeof msg.serverTime === 'number') {
           state.serverOffsetMs = msg.serverTime - Date.now();
         }
-        state.you = msg.you || state.you;
+        if (msg.you && msg.you !== state.you) {
+          playerId = msg.you;
+          state.you = msg.you;
+        } else {
+          state.you = msg.you || state.you;
+          playerId = state.you;
+        }
         localStorage.setItem('gg_playerId', state.you);
         state.room = msg.room;
         state.game = msg.game;

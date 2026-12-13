@@ -263,27 +263,57 @@ class Room {
     return Array.from(this.players.values());
   }
 
-  addOrReconnectPlayer(playerId, rawUsername, wsClient) {
-    this.touch();
-    const cleanUsername = persistence.normalizeUsername(rawUsername);
+  _attachReclaimedPlayer(existing, wsClient) {
+    const prevSocket = this.sockets.get(existing.id);
+    // Replace socket BEFORE closing the old one so disconnectPlayer sees
+    // `this.sockets.get(playerId) !== prevSocket` and never flickers offline.
+    this.sockets.set(existing.id, wsClient);
+    existing.connected = true;
 
-    // Reconnecting existing player in this room
-    if (playerId && this.players.has(playerId)) {
-      const existing = this.players.get(playerId);
-      existing.connected = true;
-      if (rawUsername && persistence.cleanUsernameInput(rawUsername)) {
-        existing.username = cleanUsername;
-        existing.name = cleanUsername;
-      }
-      this.sockets.set(playerId, wsClient);
-      Promise.resolve(
-        persistence.touchMember({ username: existing.username, displayName: existing.username })
-      ).catch(() => {});
-      this.broadcastState();
-      return existing;
+    if (prevSocket && prevSocket !== wsClient) {
+      try {
+        if (typeof prevSocket.close === 'function') {
+          prevSocket.close();
+        }
+      } catch (_) {}
     }
 
-    // Assign balanced team automatically
+    Promise.resolve(
+      persistence.touchMember({ username: existing.username, displayName: existing.username })
+    ).catch(() => {});
+    this.broadcastState();
+    return existing;
+  }
+
+  addOrReconnectPlayer(playerId, rawUsername, wsClient) {
+    this.touch();
+    const cleanedInput = persistence.cleanUsernameInput(rawUsername);
+    const cleanUsername = persistence.normalizeUsername(rawUsername);
+
+    // 1. Reconnect existing player by playerId (when same user or no username supplied)
+    if (playerId && this.players.has(playerId)) {
+      const existing = this.players.get(playerId);
+      if (!cleanedInput || existing.username === cleanUsername) {
+        if (cleanedInput) {
+          existing.username = cleanUsername;
+          existing.name = cleanUsername;
+        }
+        return this._attachReclaimedPlayer(existing, wsClient);
+      }
+    }
+
+    // 2. Reclaim existing seat by normalized @username (offline reconnect, browser switch,
+    //    cache clear, soft-leave return, OR clean second-tab socket handoff with zero duplicates)
+    if (cleanedInput) {
+      const existingByUsername = this.getActivePlayers().find(
+        (p) => p.username === cleanUsername
+      );
+      if (existingByUsername) {
+        return this._attachReclaimedPlayer(existingByUsername, wsClient);
+      }
+    }
+
+    // 3. Brand-new player entering the room
     const all = this.getActivePlayers();
     const blueCount = all.filter((p) => p.team === 'blue').length;
     const redCount = all.filter((p) => p.team === 'red').length;
@@ -293,8 +323,10 @@ class Room {
       this.game && this.game.phase !== 'lobby' && this.game.phase !== 'game_over'
     );
 
+    const resolvedId = playerId && !this.players.has(playerId) ? playerId : generatePlayerId();
+
     const newPlayer = {
-      id: playerId || generatePlayerId(),
+      id: resolvedId,
       username: cleanUsername,
       name: cleanUsername,
       team,
@@ -350,11 +382,47 @@ class Room {
     if (requesterId !== this.hostId && requesterId !== targetId) return;
     if (!this.players.has(targetId)) return;
 
+    const isSelfLeave = requesterId === targetId;
+    const isMidGame = Boolean(
+      this.game && this.game.phase !== 'lobby' && this.game.phase !== 'game_over'
+    );
+
+    // Mid-game soft-leave: keep player's seat, score, bankroll, turn spot, and secret role
+    // intact so they can reclaim their exact seat by @username if they rejoin!
+    if (isSelfLeave && isMidGame) {
+      this.sockets.delete(targetId);
+      const p = this.players.get(targetId);
+      if (p) {
+        p.connected = false;
+      }
+
+      if (this.hostId === targetId) {
+        const nextConnected = this.getActivePlayers().find(
+          (pl) => pl.connected && pl.id !== targetId
+        );
+        if (nextConnected) {
+          this.hostId = nextConnected.id;
+        }
+      }
+
+      if (this.pendingJoinRequest && this.pendingJoinRequest.approverId === targetId) {
+        this._handleLateJoinTimeout();
+        return;
+      }
+
+      this.touch();
+      this.broadcastState();
+      return;
+    }
+
+    // Hard remove (in lobby / game_over, OR when Host explicitly kicks someone)
     const ws = this.sockets.get(targetId);
     if (ws) {
-      try {
-        ws.sendJSON({ type: 'kicked' });
-      } catch (_) {}
+      if (!isSelfLeave) {
+        try {
+          ws.sendJSON({ type: 'kicked' });
+        } catch (_) {}
+      }
       this.sockets.delete(targetId);
     }
     this.players.delete(targetId);

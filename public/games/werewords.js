@@ -36,6 +36,9 @@
     isPeeking: false,
     mayorWordHidden: false,
     activePhaseKey: null,
+    renderedKey: null,
+    lastConnHtml: '',
+    lastLateJoinHtml: '',
   };
 
   function playWwSound(ctx, kind) {
@@ -106,6 +109,9 @@
     ww.mayorWordHidden = false;
     ww.lastUrgentSecond = null;
     ww.activePhaseKey = null;
+    ww.renderedKey = null;
+    ww.lastConnHtml = '';
+    ww.lastLateJoinHtml = '';
   }
 
   function formatMMSS(sec, toFarsiDigits) {
@@ -122,6 +128,54 @@
 
   function isTimedPhase(phase) {
     return phase === 'questioning' || phase === 'hunt_merlin' || phase === 'hunt_werewolf';
+  }
+
+  function buildRenderedKey(ctx) {
+    const r = (ctx && ctx.state && ctx.state.room) || {};
+    const g = (ctx && ctx.state && ctx.state.game) || {};
+    const isHost = Boolean(ctx && ctx.state && ctx.state.you === r.hostId);
+    const wordKey = g.secretWord && g.secretWord.word ? g.secretWord.word : '';
+    return [
+      r.code || '',
+      g.roundNumber || 0,
+      g.phase || '',
+      g.viewerRole || '',
+      Boolean(g.viewerIsMayor),
+      Boolean(g.viewerIsParticipant),
+      Boolean(g.viewerCanConfirm),
+      isHost,
+      wordKey,
+    ].join(':');
+  }
+
+  function canPatchCurrentDom(container, ctx, expectedPhase) {
+    const nextKey = buildRenderedKey(ctx);
+    if (ww.renderedKey !== nextKey) return false;
+    const rootEl = container && typeof container.querySelector === 'function'
+      ? container.querySelector('[data-ww-root]')
+      : null;
+    return Boolean(rootEl && rootEl.getAttribute('data-ww-root') === expectedPhase);
+  }
+
+  function patchSharedChrome(ctx) {
+    const connSlot = document.getElementById('ww-conn-slot');
+    if (connSlot) {
+      const nextConnHtml = ctx.renderConnectionPill();
+      if (nextConnHtml !== ww.lastConnHtml) {
+        ww.lastConnHtml = nextConnHtml;
+        connSlot.innerHTML = nextConnHtml;
+      }
+    }
+
+    const lateJoinSlot = document.getElementById('ww-late-join-slot');
+    if (lateJoinSlot) {
+      const nextLateJoinHtml = ctx.renderLateJoinOverlays();
+      if (nextLateJoinHtml !== ww.lastLateJoinHtml) {
+        ww.lastLateJoinHtml = nextLateJoinHtml;
+        lateJoinSlot.innerHTML = nextLateJoinHtml;
+        ctx.bindLateJoinHandlers();
+      }
+    }
   }
 
   function onStateUpdate(prevPhase, nextState, ctx) {
@@ -219,10 +273,11 @@
         ? '🧙‍♂️ مرلین دیگر:'
         : '';
 
+    // Fail-safe: NEVER render with `.peeking` class on initial/full mount
     return `
       <div
         id="ww-peek-card"
-        class="ww-peek-card theme-${meta.theme} ${compact ? 'compact' : ''} ${ww.isPeeking ? 'peeking' : ''}"
+        class="ww-peek-card theme-${meta.theme} ${compact ? 'compact' : ''}"
         role="button"
         tabindex="0"
         aria-label="نگه دار برای دیدن نقش مخفی"
@@ -322,15 +377,94 @@
       const remSec = Math.max(0, Math.ceil((g.phaseEndsAt - nowServer) / 1000));
       timerHtml = `<span id="ww-live-timer" class="pill ww-timer-pill ${remSec <= urgentThreshold ? 'urgent' : ''}">⏱ ${formatMMSS(remSec, toFarsiDigits)}</span>`;
     }
+    const connHtml = ctx.renderConnectionPill();
+    ww.lastConnHtml = connHtml;
     return `
       <div class="row" style="justify-content: space-between; flex-wrap: wrap;">
         <span class="pill">${badgeText || `🐺 گرگینه کلمات • دور ${toFarsiDigits(g.roundNumber)} از ${toFarsiDigits(g.totalRounds)}`}</span>
         <div class="row" style="gap: 8px;">
           ${timerHtml}
-          ${ctx.renderConnectionPill()}
+          <span id="ww-conn-slot">${connHtml}</span>
         </div>
       </div>
     `;
+  }
+
+  function renderLateJoinSlot(ctx) {
+    const html = ctx.renderLateJoinOverlays();
+    ww.lastLateJoinHtml = html;
+    return `<div id="ww-late-join-slot">${html}</div>`;
+  }
+
+  function renderReadyListItems(participants, state, escapeHtml) {
+    return participants
+      .map((p) => {
+        const isMe = p.id === state.you;
+        return `
+          <div class="sc-player-row ${p.ready ? 'ready' : ''} ${p.connected ? '' : 'offline'}">
+            <div class="player-name">
+              <span class="dot ${p.connected ? '' : 'off'}"></span>
+              <span>
+                <span dir="ltr">@${escapeHtml(p.username)}</span>${isMe ? ' (شما)' : ''}${p.isMayor ? ' 👑 شهردار' : ''}
+              </span>
+            </div>
+            <span class="sc-ready-pill ${p.ready ? 'yes' : 'no'}">
+              ${p.ready ? '✅ نقشش رو دید' : '👀 در حال دیدن نقش'}
+            </span>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function patchRoleReveal(ctx) {
+    const { state, toFarsiDigits, escapeHtml } = ctx;
+    const g = state.game;
+    const participants = g.participants || [];
+    const allReady = g.totalParticipants > 0 && g.readyCount >= g.totalParticipants;
+
+    patchSharedChrome(ctx);
+
+    const readyCountEl = document.getElementById('ww-ready-count');
+    if (readyCountEl) {
+      readyCountEl.textContent = `${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر`;
+    }
+
+    const readyListEl = document.getElementById('ww-ready-list');
+    if (readyListEl) {
+      readyListEl.innerHTML = renderReadyListItems(participants, state, escapeHtml);
+    }
+
+    const readyBtn = document.getElementById('btn-ww-ready');
+    if (readyBtn) {
+      if (g.viewerReady) {
+        readyBtn.disabled = true;
+        readyBtn.className = 'card ww-ready-wait';
+        readyBtn.textContent = `✅ نقشت رو دیدی! (${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر نقششون رو دیدن)`;
+      } else {
+        readyBtn.disabled = false;
+        readyBtn.className = 'btn btn-secondary';
+        readyBtn.textContent = '✅ نقشم رو دیدم';
+      }
+    }
+
+    const startCardEl = document.getElementById('ww-start-clock-card');
+    if (startCardEl) {
+      startCardEl.classList.toggle('all-ready', allReady);
+    }
+
+    const startNoteEl = document.getElementById('ww-start-clock-note');
+    if (startNoteEl) {
+      startNoteEl.textContent = allReady
+        ? '🎉 همه نقششون رو دیدن! هر وقت چشم‌ها بالا بود تایمر رو شروع کن:'
+        : `👀 ${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر نقششون رو دیدن`;
+    }
+
+    const startBtn = document.getElementById('btn-ww-start-questioning');
+    if (startBtn) {
+      startBtn.classList.toggle('btn-green', allReady);
+      startBtn.classList.toggle('btn-primary', !allReady);
+    }
   }
 
   // --- Phase 1: Mayor Pick (5 words from 5 distinct categories + 1 refresh) ---
@@ -340,10 +474,13 @@
     const isHost = state.you === state.room.hostId;
     const isMayor = Boolean(g.viewerIsMayor);
 
+    ww.isPeeking = false;
+    ww.renderedKey = buildRenderedKey(ctx);
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen" data-ww-root="mayor_pick">
         ${renderTopBar(g, ctx)}
-        ${ctx.renderLateJoinOverlays()}
+        ${renderLateJoinSlot(ctx)}
 
         <div class="ww-phase-header">
           <div class="ww-phase-title">👑 انتخاب کلمه مخفی</div>
@@ -444,8 +581,13 @@
     }
   }
 
-  // --- Phase 2: Role Reveal (Explicit Mayor/Host Start — NEVER auto-starts!) ---
+  // --- Phase 2: Role Reveal (Explicit Mayor/Host Start + In-Place Patching!) ---
   function renderRoleReveal(container, ctx) {
+    if (canPatchCurrentDom(container, ctx, 'role_reveal')) {
+      patchRoleReveal(ctx);
+      return;
+    }
+
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const isHost = state.you === state.room.hostId;
@@ -454,10 +596,13 @@
     const participants = g.participants || [];
     const allReady = g.totalParticipants > 0 && g.readyCount >= g.totalParticipants;
 
+    ww.isPeeking = false;
+    ww.renderedKey = buildRenderedKey(ctx);
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen" data-ww-root="role_reveal">
         ${renderTopBar(g, ctx)}
-        ${ctx.renderLateJoinOverlays()}
+        ${renderLateJoinSlot(ctx)}
 
         <div class="ww-phase-header">
           <div class="ww-phase-title">🤫 دیدن نقش مخفی</div>
@@ -470,25 +615,29 @@
 
         ${
           g.viewerIsParticipant
-            ? g.viewerReady
-              ? `
-            <div class="card ww-ready-wait">
-              ✅ نقشت رو دیدی! (${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر نقششون رو دیدن)
-            </div>
-          `
-              : `
-            <button id="btn-ww-ready" type="button" class="btn btn-secondary" style="min-height: 54px; font-size: 1.05rem;">
-              ✅ نقشم رو دیدم
-            </button>
-          `
+            ? `
+          <button
+            id="btn-ww-ready"
+            type="button"
+            class="${g.viewerReady ? 'card ww-ready-wait' : 'btn btn-secondary'}"
+            style="min-height: 54px; font-size: 1.05rem; width: 100%;"
+            ${g.viewerReady ? 'disabled' : ''}
+          >
+            ${
+              g.viewerReady
+                ? `✅ نقشت رو دیدی! (${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر نقششون رو دیدن)`
+                : '✅ نقشم رو دیدم'
+            }
+          </button>
+        `
             : ''
         }
 
         ${
           canStartClock
             ? `
-          <section class="card ww-start-clock-card ${allReady ? 'all-ready' : ''}">
-            <div class="ww-start-clock-meta">
+          <section id="ww-start-clock-card" class="card ww-start-clock-card ${allReady ? 'all-ready' : ''}">
+            <div id="ww-start-clock-note" class="ww-start-clock-meta">
               ${
                 allReady
                   ? '🎉 همه نقششون رو دیدن! هر وقت چشم‌ها بالا بود تایمر رو شروع کن:'
@@ -515,29 +664,12 @@
         <section class="card">
           <div class="card-title">
             <span>👥 وضعیت دیدن نقش‌ها</span>
-            <span style="font-size: 0.82rem; color: var(--text-muted);">
+            <span id="ww-ready-count" style="font-size: 0.82rem; color: var(--text-muted);">
               ${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر
             </span>
           </div>
-          <div class="sc-player-list">
-            ${participants
-              .map((p) => {
-                const isMe = p.id === state.you;
-                return `
-                  <div class="sc-player-row ${p.ready ? 'ready' : ''} ${p.connected ? '' : 'offline'}">
-                    <div class="player-name">
-                      <span class="dot ${p.connected ? '' : 'off'}"></span>
-                      <span>
-                        <span dir="ltr">@${escapeHtml(p.username)}</span>${isMe ? ' (شما)' : ''}${p.isMayor ? ' 👑 شهردار' : ''}
-                      </span>
-                    </div>
-                    <span class="sc-ready-pill ${p.ready ? 'yes' : 'no'}">
-                      ${p.ready ? '✅ نقشش رو دید' : '👀 در حال دیدن نقش'}
-                    </span>
-                  </div>
-                `;
-              })
-              .join('')}
+          <div id="ww-ready-list" class="sc-player-list">
+            ${renderReadyListItems(participants, state, escapeHtml)}
           </div>
         </section>
 
@@ -561,6 +693,7 @@
     const readyBtn = document.getElementById('btn-ww-ready');
     if (readyBtn) {
       readyBtn.addEventListener('click', () => {
+        if (readyBtn.disabled) return;
         ctx.ensureAudio();
         playWwSound(ctx, 'tap');
         readyBtn.disabled = true;
@@ -583,8 +716,14 @@
     }
   }
 
-  // --- Phase 3: In-Person Questioning (Pure Synced Timer + Mayor Hideable Word + Hold-to-Peek) ---
+  // --- Phase 3: In-Person Questioning (Pure Synced Timer + In-Place Patching!) ---
   function renderQuestioning(container, ctx) {
+    if (canPatchCurrentDom(container, ctx, 'questioning')) {
+      patchSharedChrome(ctx);
+      if (ww.timerInterval === null) startTimerLoop(ctx, 30);
+      return;
+    }
+
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const isHost = state.you === state.room.hostId;
@@ -593,10 +732,13 @@
     const nowServer = Date.now() + (state.serverOffsetMs || 0);
     const remSec = g.phaseEndsAt ? Math.max(0, Math.ceil((g.phaseEndsAt - nowServer) / 1000)) : 0;
 
+    ww.isPeeking = false;
+    ww.renderedKey = buildRenderedKey(ctx);
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen" data-ww-root="questioning">
         ${renderTopBar(g, ctx, { showTimer: true, urgentThreshold: 30 })}
-        ${ctx.renderLateJoinOverlays()}
+        ${renderLateJoinSlot(ctx)}
 
         <div class="ww-phase-header">
           <div class="ww-phase-title">💬 وقت سوال و جواب حضوریه!</div>
@@ -621,7 +763,7 @@
                 ${ww.mayorWordHidden ? '👁️ نمایش کلمه' : '🙈 مخفی کن'}
               </button>
             </div>
-            <div class="ww-mayor-word-val ${ww.mayorWordHidden ? 'masked' : ''}">
+            <div id="ww-mayor-word-val" class="ww-mayor-word-val ${ww.mayorWordHidden ? 'masked' : ''}">
               ${ww.mayorWordHidden ? '••••••••' : escapeHtml(g.secretWord?.word || '')}
             </div>
           </section>
@@ -673,7 +815,14 @@
     if (toggleWordBtn) {
       toggleWordBtn.addEventListener('click', () => {
         ww.mayorWordHidden = !ww.mayorWordHidden;
-        renderQuestioning(container, ctx);
+        toggleWordBtn.textContent = ww.mayorWordHidden ? '👁️ نمایش کلمه' : '🙈 مخفی کن';
+        const wordValEl = document.getElementById('ww-mayor-word-val');
+        if (wordValEl) {
+          wordValEl.classList.toggle('masked', ww.mayorWordHidden);
+          wordValEl.textContent = ww.mayorWordHidden
+            ? '••••••••'
+            : (ctx.state.game && ctx.state.game.secretWord && ctx.state.game.secretWord.word) || '';
+        }
       });
     }
 
@@ -692,17 +841,25 @@
     }
   }
 
-  // --- Phase 4: Mayor Confirm Word (2-button IRL result check) ---
+  // --- Phase 4: Mayor Confirm Word (2-button IRL result check + In-Place Patching!) ---
   function renderMayorConfirmWord(container, ctx) {
+    if (canPatchCurrentDom(container, ctx, 'mayor_confirm_word')) {
+      patchSharedChrome(ctx);
+      return;
+    }
+
     const { state, escapeHtml } = ctx;
     const g = state.game;
     const isHost = state.you === state.room.hostId;
     const canConfirm = Boolean(g.viewerCanConfirm);
 
+    ww.isPeeking = false;
+    ww.renderedKey = buildRenderedKey(ctx);
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen" data-ww-root="mayor_confirm_word">
         ${renderTopBar(g, ctx, { badgeText: '👑 تایید کلمه مخفی' })}
-        ${ctx.renderLateJoinOverlays()}
+        ${renderLateJoinSlot(ctx)}
 
         ${
           canConfirm
@@ -786,10 +943,16 @@
     }
   }
 
-  // --- Phase 5: Timed In-Person Hunt (hunt_merlin 45s OR hunt_werewolf 90s) ---
+  // --- Phase 5: Timed In-Person Hunt (hunt_merlin 45s OR hunt_werewolf 90s + In-Place Patching!) ---
   function renderHuntPhase(container, ctx) {
+    const g = ctx.state.game;
+    if (canPatchCurrentDom(container, ctx, g.phase)) {
+      patchSharedChrome(ctx);
+      if (ww.timerInterval === null) startTimerLoop(ctx, 15);
+      return;
+    }
+
     const { state, toFarsiDigits, escapeHtml } = ctx;
-    const g = state.game;
     const isHost = state.you === state.room.hostId;
     const isMayor = Boolean(g.viewerIsMayor);
     const canStopHunt = isMayor || isHost;
@@ -805,10 +968,13 @@
       ? 'گرگینه‌ها ۴۵ ثانیه وقت دارن در جمع مشورت کنن و بگن به نظرشون <strong>مرلین</strong> کی بود!'
       : 'همه ۹۰ ثانیه وقت دارن در جمع مشورت کنن و به کسی که شک دارن <strong>گرگینه</strong> باشه اشاره کنن!';
 
+    ww.isPeeking = false;
+    ww.renderedKey = buildRenderedKey(ctx);
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen" data-ww-root="${g.phase}">
         ${renderTopBar(g, ctx, { showTimer: true, urgentThreshold: 15, badgeText })}
-        ${ctx.renderLateJoinOverlays()}
+        ${renderLateJoinSlot(ctx)}
 
         <div class="ww-phase-header ${isMerlinHunt ? 'danger' : ''}">
           <div class="ww-phase-title">${title}</div>
@@ -885,12 +1051,15 @@
     const isMerlinHunt = g.huntType === 'merlin';
     const targets = Array.isArray(g.mayorHuntTargets) ? g.mayorHuntTargets : [];
 
+    ww.isPeeking = false;
+    ww.renderedKey = buildRenderedKey(ctx);
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen" data-ww-root="mayor_confirm_hunt">
         ${renderTopBar(g, ctx, {
           badgeText: isMerlinHunt ? '👑 تایید شکار مرلین' : '👑 تایید شکار گرگینه',
         })}
-        ${ctx.renderLateJoinOverlays()}
+        ${renderLateJoinSlot(ctx)}
 
         ${
           canConfirm
@@ -1000,10 +1169,13 @@
 
     const cast = res.cast || [];
 
+    ww.isPeeking = false;
+    ww.renderedKey = buildRenderedKey(ctx);
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen" data-ww-root="round_reveal">
         ${renderTopBar(g, ctx)}
-        ${ctx.renderLateJoinOverlays()}
+        ${renderLateJoinSlot(ctx)}
 
         <div class="ww-word-reveal-card">
           <div class="ww-word-reveal-label">
@@ -1123,10 +1295,13 @@
 
     const topScore = standings.length > 0 ? standings[0].score : 0;
 
+    ww.isPeeking = false;
+    ww.renderedKey = buildRenderedKey(ctx);
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen" data-ww-root="game_over">
         <div class="row" style="justify-content: flex-end;">
-          ${ctx.renderConnectionPill()}
+          <span id="ww-conn-slot">${ctx.renderConnectionPill()}</span>
         </div>
 
         <div class="spotlight">

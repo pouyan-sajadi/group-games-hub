@@ -15,6 +15,10 @@
     lastClockDisplayKey: null,
     lastPeerEventKey: null,
     lastPeerPingAt: 0,
+    lastPeerRenderedKey: null,
+    peerPulseTimer: null,
+    renderedKey: null,
+    latestCtx: null,
   };
 
   function getVisibleCountdownState(targetSeconds, elapsedMs) {
@@ -80,6 +84,10 @@
 
   function cleanup() {
     stopLoop();
+    if (sc.peerPulseTimer) {
+      clearTimeout(sc.peerPulseTimer);
+      sc.peerPulseTimer = null;
+    }
     sc.activeRoundKey = null;
     sc.localRoundStartPerf = 0;
     sc.lastTickStep = null;
@@ -92,6 +100,9 @@
     sc.lastClockDisplayKey = null;
     sc.lastPeerEventKey = null;
     sc.lastPeerPingAt = 0;
+    sc.lastPeerRenderedKey = null;
+    sc.renderedKey = null;
+    sc.latestCtx = null;
   }
 
   function syncRoundTiming(game, serverOffsetMs) {
@@ -113,6 +124,7 @@
       sc.lastClockDisplayKey = null;
       sc.lastPeerEventKey = null;
       sc.lastPeerPingAt = 0;
+      sc.lastPeerRenderedKey = null;
     }
   }
 
@@ -258,8 +270,185 @@
     }
   }
 
+  function buildSetupRuleHint(T, hasTarget, prevT, toFarsiDigits) {
+    if (!hasTarget) {
+      return prevT !== null && prevT !== undefined
+        ? `🔄 دور قبل ${toFarsiDigits(prevT)} ثانیه بود — برای این دور یک زمان جدید انتخاب کن!`
+        : '🎯 میزبان باید زمان این دور (۳ تا ۳۰۰ ثانیه) رو انتخاب کنه!';
+    }
+    return T >= 10
+      ? `✨ اعداد ${toFarsiDigits(T)}، ${toFarsiDigits(T - 1)}، ${toFarsiDigits(T - 2)}، ${toFarsiDigits(T - 3)} نشون داده می‌شن و بعد ساعت مخفی می‌شه!`
+      : `🔥 زیر ۱۰ ثانیه! عدد ${toFarsiDigits(T)} فقط لحظه شروع دیده می‌شه و بلافاصله مخفی می‌شه!`;
+  }
+
+  function buildNonHostTargetHtml(T, hasTarget, roundNumber, visibleHint, toFarsiDigits) {
+    if (hasTarget) {
+      return `
+        <div class="sc-host-target-display">
+          <div class="sc-host-target-num">${toFarsiDigits(T)}</div>
+          <div class="sc-host-target-unit">ثانیه</div>
+        </div>
+        <div id="sc-rule-note" class="sc-rule-note" style="margin-top: 10px;">${visibleHint}</div>
+      `;
+    }
+    return `
+      <div class="sc-waiting-target">
+        <div style="font-size: 1.8rem; margin-bottom: 6px;">⏳</div>
+        <div style="font-weight: 800; color: #fde68a;">
+          منتظریم میزبان یک زمان جدید برای دور ${toFarsiDigits(roundNumber)} انتخاب کنه...
+        </div>
+      </div>
+    `;
+  }
+
+  function buildSetupAliveListHtml(aliveList, g, state, toFarsiDigits, escapeHtml) {
+    return aliveList
+      .map((p) => {
+        const isMe = p.id === state.you;
+        return `
+        <div class="sc-player-row ${p.ready ? 'ready' : ''} ${p.connected ? '' : 'offline'}">
+          <div class="player-name">
+            <span class="dot ${p.connected ? '' : 'off'}"></span>
+            <span>
+              <span dir="ltr">@${escapeHtml(p.username)}</span>${isMe ? ' (شما)' : ''}${p.isHost ? ' 👑' : ''}
+            </span>
+          </div>
+          <div class="row" style="gap: 8px;">
+            ${
+              g.roundNumber > 1
+                ? `<span class="sc-penalty-mini">اختلاف: ${formatSecFa(p.totalPenalty, toFarsiDigits)}ث</span>`
+                : ''
+            }
+            <span class="sc-ready-pill ${p.ready ? 'yes' : 'no'}">
+              ${p.ready ? '✅ آماده' : '⏳ منتظر'}
+            </span>
+          </div>
+        </div>`;
+      })
+      .join('');
+  }
+
+  function buildSetupEliminatedHtml(eliminatedList, state, toFarsiDigits, escapeHtml) {
+    if (!eliminatedList || eliminatedList.length === 0) return '';
+    return `
+      <div class="divider" style="margin: 12px 0 8px;">تماشاگران (حذف‌شده)</div>
+      <div class="sc-player-list">
+        ${eliminatedList
+          .map(
+            (p) => `
+          <div class="sc-player-row eliminated">
+            <div class="player-name">
+              <span dir="ltr">@${escapeHtml(p.username)}</span>${p.id === state.you ? ' (شما)' : ''}
+            </div>
+            <span class="spectator-badge">🍿 تماشاگر (دور ${toFarsiDigits(p.eliminatedRound)})</span>
+          </div>`
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  function patchRoundSetupInPlace(root, ctx) {
+    const { state, toFarsiDigits, escapeHtml } = ctx;
+    const g = state.game;
+    const isHost = state.you === state.room.hostId;
+    const T = g.targetSeconds;
+    const hasTarget = typeof T === 'number' && Number.isInteger(T) && T >= 3 && T <= 300;
+    const prevT = g.previousTargetSeconds;
+    const aliveList = g.aliveRanking || [];
+    const eliminatedList = g.eliminatedList || [];
+    const visibleHint = buildSetupRuleHint(T, hasTarget, prevT, toFarsiDigits);
+
+    const connSlot = root.querySelector('#sc-conn-slot');
+    if (connSlot) {
+      const connHtml = ctx.renderConnectionPill();
+      if (connSlot.innerHTML !== connHtml) connSlot.innerHTML = connHtml;
+    }
+
+    const lateJoinSlot = root.querySelector('#sc-late-join-slot');
+    if (lateJoinSlot) {
+      const ljHtml = ctx.renderLateJoinOverlays();
+      if (lateJoinSlot.innerHTML !== ljHtml) {
+        lateJoinSlot.innerHTML = ljHtml;
+        ctx.bindLateJoinHandlers();
+      }
+    }
+
+    const badgeEl = root.querySelector('#sc-target-badge');
+    if (badgeEl) {
+      badgeEl.textContent = hasTarget ? `${toFarsiDigits(T)} ثانیه` : 'انتخاب نشده';
+      badgeEl.classList.toggle('pending', !hasTarget);
+    }
+
+    if (isHost) {
+      root.querySelectorAll('[data-sc-preset]').forEach((btn) => {
+        const sec = Number(btn.dataset.scPreset);
+        btn.classList.toggle('active', T === sec);
+      });
+
+      const targetInput = root.querySelector('#sc-target-input');
+      if (targetInput && document.activeElement !== targetInput) {
+        if (targetInput.value !== sc.draftTargetStr) {
+          targetInput.value = sc.draftTargetStr;
+        }
+      }
+
+      const ruleNote = root.querySelector('#sc-rule-note');
+      if (ruleNote && ruleNote.textContent !== visibleHint) {
+        ruleNote.textContent = visibleHint;
+      }
+
+      const forceBtn = root.querySelector('#btn-sc-force-start');
+      if (forceBtn) {
+        forceBtn.disabled = !hasTarget;
+      }
+    } else {
+      const nonHostSlot = root.querySelector('#sc-nonhost-target-slot');
+      if (nonHostSlot) {
+        const nextHtml = buildNonHostTargetHtml(T, hasTarget, g.roundNumber, visibleHint, toFarsiDigits);
+        if (nonHostSlot.innerHTML !== nextHtml) {
+          nonHostSlot.innerHTML = nextHtml;
+        }
+      }
+    }
+
+    const readyBtn = root.querySelector('#btn-sc-ready');
+    if (readyBtn) {
+      readyBtn.disabled = !hasTarget;
+      readyBtn.classList.toggle('sc-btn-ready-on', Boolean(g.viewerReady));
+      readyBtn.classList.toggle('btn-green', !g.viewerReady);
+      const nextLabel = !hasTarget
+        ? '⏳ منتظر انتخاب زمان توسط میزبان...'
+        : g.viewerReady
+        ? '✅ آماده هستی! (برای لغو بزن)'
+        : '✅ آماده‌ام!';
+      if (readyBtn.textContent !== nextLabel) {
+        readyBtn.textContent = nextLabel;
+      }
+    }
+
+    const readyCountEl = root.querySelector('#sc-ready-count');
+    if (readyCountEl) {
+      const nextCount = `${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.aliveCount)} آماده`;
+      if (readyCountEl.textContent !== nextCount) readyCountEl.textContent = nextCount;
+    }
+
+    const readyListEl = root.querySelector('#sc-ready-list');
+    if (readyListEl) {
+      const listHtml = buildSetupAliveListHtml(aliveList, g, state, toFarsiDigits, escapeHtml);
+      if (readyListEl.innerHTML !== listHtml) readyListEl.innerHTML = listHtml;
+    }
+
+    const elimSlot = root.querySelector('#sc-elim-setup-slot');
+    if (elimSlot) {
+      const elimHtml = buildSetupEliminatedHtml(eliminatedList, state, toFarsiDigits, escapeHtml);
+      if (elimSlot.innerHTML !== elimHtml) elimSlot.innerHTML = elimHtml;
+    }
+  }
+
   // --- Phase 1: Round Setup ---
   function renderRoundSetup(container, ctx) {
+    sc.latestCtx = ctx;
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const isHost = state.you === state.room.hostId;
@@ -269,35 +458,35 @@
     const aliveList = g.aliveRanking || [];
     const eliminatedList = g.eliminatedList || [];
 
-    const activeEl = document.activeElement;
-    const wasInputFocused = activeEl && activeEl.id === 'sc-target-input';
-    const selStart = wasInputFocused ? activeEl.selectionStart : null;
-    const selEnd = wasInputFocused ? activeEl.selectionEnd : null;
+    const roomCode = (state.room && state.room.code) || '';
+    const prevKey = prevT !== null && prevT !== undefined ? String(prevT) : 'none';
+    const setupKey = `${roomCode}:${g.roundNumber}:round_setup:${isHost}:${Boolean(g.viewerAlive)}:${prevKey}`;
+    const existingRoot = container.querySelector('#sc-setup-root');
 
-    const visibleHint = !hasTarget
-      ? prevT !== null && prevT !== undefined
-        ? `🔄 دور قبل ${toFarsiDigits(prevT)} ثانیه بود — برای این دور یک زمان جدید انتخاب کن!`
-        : '🎯 میزبان باید زمان این دور (۳ تا ۳۰۰ ثانیه) رو انتخاب کنه!'
-      : T >= 10
-      ? `✨ اعداد ${toFarsiDigits(T)}، ${toFarsiDigits(T - 1)}، ${toFarsiDigits(T - 2)}، ${toFarsiDigits(T - 3)} نشون داده می‌شن و بعد ساعت مخفی می‌شه!`
-      : `🔥 زیر ۱۰ ثانیه! عدد ${toFarsiDigits(T)} فقط لحظه شروع دیده می‌شه و بلافاصله مخفی می‌شه!`;
+    if (sc.renderedKey === setupKey && existingRoot) {
+      patchRoundSetupInPlace(existingRoot, ctx);
+      return;
+    }
+
+    sc.renderedKey = setupKey;
+    const visibleHint = buildSetupRuleHint(T, hasTarget, prevT, toFarsiDigits);
 
     container.innerHTML = `
-      <main class="screen">
+      <main id="sc-setup-root" class="screen">
         <div class="row" style="justify-content: space-between;">
           <span class="pill">⏱️ دور ${toFarsiDigits(g.roundNumber)}</span>
           <div class="row" style="gap: 8px;">
-            ${ctx.renderConnectionPill()}
+            <span id="sc-conn-slot">${ctx.renderConnectionPill()}</span>
             ${isHost ? '<button id="btn-sc-back-lobby" class="btn btn-danger btn-sm">لابی</button>' : ''}
           </div>
         </div>
 
-        ${ctx.renderLateJoinOverlays()}
+        <div id="sc-late-join-slot">${ctx.renderLateJoinOverlays()}</div>
 
         <section class="card sc-target-card">
           <div class="card-title" style="margin-bottom: 10px;">
             <span>🎯 زمان شمارش معکوس این دور</span>
-            <span class="sc-target-badge ${hasTarget ? '' : 'pending'}">
+            <span id="sc-target-badge" class="sc-target-badge ${hasTarget ? '' : 'pending'}">
               ${hasTarget ? `${toFarsiDigits(T)} ثانیه` : 'انتخاب نشده'}
             </span>
           </div>
@@ -335,24 +524,9 @@
                 تنظیم زمان
               </button>
             </div>
-            <div class="sc-rule-note" style="margin-top: 10px;">${visibleHint}</div>
+            <div id="sc-rule-note" class="sc-rule-note" style="margin-top: 10px;">${visibleHint}</div>
           `
-              : hasTarget
-              ? `
-            <div class="sc-host-target-display">
-              <div class="sc-host-target-num">${toFarsiDigits(T)}</div>
-              <div class="sc-host-target-unit">ثانیه</div>
-            </div>
-            <div class="sc-rule-note" style="margin-top: 10px;">${visibleHint}</div>
-          `
-              : `
-            <div class="sc-waiting-target">
-              <div style="font-size: 1.8rem; margin-bottom: 6px;">⏳</div>
-              <div style="font-weight: 800; color: #fde68a;">
-                منتظریم میزبان یک زمان جدید برای دور ${toFarsiDigits(g.roundNumber)} انتخاب کنه...
-              </div>
-            </div>
-          `
+              : `<div id="sc-nonhost-target-slot">${buildNonHostTargetHtml(T, hasTarget, g.roundNumber, visibleHint, toFarsiDigits)}</div>`
           }
         </section>
 
@@ -384,56 +558,16 @@
         <section class="card">
           <div class="card-title">
             <span>👥 بازیکنان باقی‌مانده</span>
-            <span class="hub-pill-live">${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.aliveCount)} آماده</span>
+            <span id="sc-ready-count" class="hub-pill-live">${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.aliveCount)} آماده</span>
           </div>
 
-          <div class="sc-player-list">
-            ${aliveList
-              .map((p) => {
-                const isMe = p.id === state.you;
-                return `
-                <div class="sc-player-row ${p.ready ? 'ready' : ''} ${p.connected ? '' : 'offline'}">
-                  <div class="player-name">
-                    <span class="dot ${p.connected ? '' : 'off'}"></span>
-                    <span>
-                      <span dir="ltr">@${escapeHtml(p.username)}</span>${isMe ? ' (شما)' : ''}${p.isHost ? ' 👑' : ''}
-                    </span>
-                  </div>
-                  <div class="row" style="gap: 8px;">
-                    ${
-                      g.roundNumber > 1
-                        ? `<span class="sc-penalty-mini">اختلاف: ${formatSecFa(p.totalPenalty, toFarsiDigits)}ث</span>`
-                        : ''
-                    }
-                    <span class="sc-ready-pill ${p.ready ? 'yes' : 'no'}">
-                      ${p.ready ? '✅ آماده' : '⏳ منتظر'}
-                    </span>
-                  </div>
-                </div>`;
-              })
-              .join('')}
+          <div id="sc-ready-list" class="sc-player-list">
+            ${buildSetupAliveListHtml(aliveList, g, state, toFarsiDigits, escapeHtml)}
           </div>
 
-          ${
-            eliminatedList.length > 0
-              ? `
-            <div class="divider" style="margin: 12px 0 8px;">تماشاگران (حذف‌شده)</div>
-            <div class="sc-player-list">
-              ${eliminatedList
-                .map(
-                  (p) => `
-                <div class="sc-player-row eliminated">
-                  <div class="player-name">
-                    <span dir="ltr">@${escapeHtml(p.username)}</span>${p.id === state.you ? ' (شما)' : ''}
-                  </div>
-                  <span class="spectator-badge">🍿 تماشاگر (دور ${toFarsiDigits(p.eliminatedRound)})</span>
-                </div>`
-                )
-                .join('')}
-            </div>
-          `
-              : ''
-          }
+          <div id="sc-elim-setup-slot">
+            ${buildSetupEliminatedHtml(eliminatedList, state, toFarsiDigits, escapeHtml)}
+          </div>
         </section>
 
         ${
@@ -459,55 +593,61 @@
 
     const backLobbyBtn = document.getElementById('btn-sc-back-lobby');
     if (backLobbyBtn) {
-      backLobbyBtn.addEventListener('click', () => ctx.sendWS({ type: 'back_to_lobby' }));
+      backLobbyBtn.addEventListener('click', () => {
+        const cur = sc.latestCtx || ctx;
+        cur.sendWS({ type: 'back_to_lobby' });
+      });
     }
 
     const readyBtn = document.getElementById('btn-sc-ready');
     if (readyBtn) {
       readyBtn.addEventListener('click', () => {
-        if (!hasTarget) return;
-        ctx.ensureAudio();
-        ctx.sendWS({ type: 'sc_ready' });
+        const cur = sc.latestCtx || ctx;
+        const curT = cur.state.game && cur.state.game.targetSeconds;
+        if (!(typeof curT === 'number' && Number.isInteger(curT) && curT >= 3 && curT <= 300)) return;
+        cur.ensureAudio();
+        cur.sendWS({ type: 'sc_ready' });
       });
     }
 
     if (isHost) {
       const applyCustomTarget = () => {
+        const cur = sc.latestCtx || ctx;
+        const curG = cur.state.game || {};
+        const curT = curG.targetSeconds;
+        const curHasTarget = typeof curT === 'number' && Number.isInteger(curT) && curT >= 3 && curT <= 300;
+        const curPrevT = curG.previousTargetSeconds;
         const val = Number(String(sc.draftTargetStr || '').trim());
         if (!Number.isInteger(val) || val < 3 || val > 300) {
-          ctx.showToast('عدد باید بین ۳ تا ۳۰۰ ثانیه باشد');
-          sc.draftTargetStr = hasTarget ? String(g.targetSeconds) : '';
+          cur.showToast('عدد باید بین ۳ تا ۳۰۰ ثانیه باشد');
+          sc.draftTargetStr = curHasTarget ? String(curT) : '';
           const inp = document.getElementById('sc-target-input');
           if (inp) inp.value = sc.draftTargetStr;
           return;
         }
-        if (prevT !== null && prevT !== undefined && val === prevT) {
-          ctx.showToast(`دور قبل ${toFarsiDigits(prevT)} ثانیه بود — یک عدد جدید انتخاب کن!`);
+        if (curPrevT !== null && curPrevT !== undefined && val === curPrevT) {
+          cur.showToast(`دور قبل ${cur.toFarsiDigits(curPrevT)} ثانیه بود — یک عدد جدید انتخاب کن!`);
           return;
         }
-        ctx.ensureAudio();
-        ctx.sendWS({ type: 'sc_set_target', seconds: val });
+        cur.ensureAudio();
+        cur.sendWS({ type: 'sc_set_target', seconds: val });
       };
 
       document.querySelectorAll('[data-sc-preset]').forEach((btn) => {
         btn.addEventListener('click', () => {
+          if (btn.disabled) return;
+          const cur = sc.latestCtx || ctx;
           const sec = Number(btn.dataset.scPreset);
           sc.draftTargetStr = String(sec);
-          ctx.ensureAudio();
-          ctx.sendWS({ type: 'sc_set_target', seconds: sec });
+          const inp = document.getElementById('sc-target-input');
+          if (inp) inp.value = sc.draftTargetStr;
+          cur.ensureAudio();
+          cur.sendWS({ type: 'sc_set_target', seconds: sec });
         });
       });
 
       const targetInput = document.getElementById('sc-target-input');
       if (targetInput) {
-        if (wasInputFocused) {
-          targetInput.focus();
-          try {
-            if (selStart !== null && selEnd !== null) {
-              targetInput.setSelectionRange(selStart, selEnd);
-            }
-          } catch (_) {}
-        }
         targetInput.addEventListener('input', (e) => {
           const clean = e.target.value.replace(/[^\d]/g, '').slice(0, 3);
           sc.draftTargetStr = clean;
@@ -529,37 +669,123 @@
       const forceBtn = document.getElementById('btn-sc-force-start');
       if (forceBtn) {
         forceBtn.addEventListener('click', () => {
-          ctx.ensureAudio();
-          ctx.sendWS({ type: 'sc_force_start' });
+          const cur = sc.latestCtx || ctx;
+          cur.ensureAudio();
+          cur.sendWS({ type: 'sc_force_start' });
         });
       }
 
       const soloEndBtn = document.getElementById('btn-sc-solo-end');
       if (soloEndBtn) {
-        soloEndBtn.addEventListener('click', () => ctx.sendWS({ type: 'sc_finish_game' }));
+        soloEndBtn.addEventListener('click', () => {
+          const cur = sc.latestCtx || ctx;
+          cur.sendWS({ type: 'sc_finish_game' });
+        });
       }
+    }
+  }
+
+  function buildPeerPingHtml(g, hasHit, isFreshPeerPing, toFarsiDigits) {
+    if (!(g.hitCount > 0 && !hasHit && g.viewerAlive)) return '';
+    return `
+      <div class="sc-peer-ping ${isFreshPeerPing ? 'flash' : ''}">
+        🔔 ${isFreshPeerPing ? 'یک نفر الان استاپ زد!' : 'تا الان استاپ زدن:'}
+        <strong>${toFarsiDigits(g.hitCount)} از ${toFarsiDigits(g.aliveCount)} نفر</strong>
+      </div>
+    `;
+  }
+
+  function patchRoundActiveInPlace(root, ctx) {
+    const { state, toFarsiDigits } = ctx;
+    const g = state.game;
+    const hasHit = Boolean(g.viewerHasHit || sc.hitSubmittedKey === sc.activeRoundKey);
+    const isFreshPeerPing = sc.lastPeerPingAt > 0 && Date.now() - sc.lastPeerPingAt < 2400;
+
+    const connSlot = root.querySelector('#sc-conn-slot');
+    if (connSlot) {
+      const connHtml = ctx.renderConnectionPill();
+      if (connSlot.innerHTML !== connHtml) connSlot.innerHTML = connHtml;
+    }
+
+    const lateJoinSlot = root.querySelector('#sc-late-join-slot');
+    if (lateJoinSlot) {
+      const ljHtml = ctx.renderLateJoinOverlays();
+      if (lateJoinSlot.innerHTML !== ljHtml) {
+        lateJoinSlot.innerHTML = ljHtml;
+        ctx.bindLateJoinHandlers();
+      }
+    }
+
+    const progressEl = root.querySelector('#sc-hit-progress');
+    if (progressEl) {
+      const nextProgress = g.viewerAlive
+        ? `⏱ ${toFarsiDigits(g.hitCount)} از ${toFarsiDigits(g.aliveCount)} نفر زدن...`
+        : `⏱ ${toFarsiDigits(g.hitCount)} از ${toFarsiDigits(g.aliveCount)} نفر استاپ زدن`;
+      if (progressEl.textContent !== nextProgress) {
+        progressEl.textContent = nextProgress;
+      }
+    }
+
+    const peerSlot = root.querySelector('#sc-peer-ping-slot');
+    if (peerSlot) {
+      const nextPeerHtml = buildPeerPingHtml(g, hasHit, isFreshPeerPing, toFarsiDigits);
+      const peerEventChanged = Boolean(sc.lastPeerEventKey && sc.lastPeerRenderedKey !== sc.lastPeerEventKey);
+      if (peerEventChanged || peerSlot.innerHTML !== nextPeerHtml) {
+        peerSlot.innerHTML = nextPeerHtml;
+        if (peerEventChanged) {
+          sc.lastPeerRenderedKey = sc.lastPeerEventKey;
+          const orbEl = root.querySelector('#sc-clock-orb');
+          if (orbEl) {
+            orbEl.classList.remove('sc-orb-peer-pulse');
+            void orbEl.offsetWidth;
+            orbEl.classList.add('sc-orb-peer-pulse');
+            if (sc.peerPulseTimer) clearTimeout(sc.peerPulseTimer);
+            sc.peerPulseTimer = setTimeout(() => {
+              orbEl.classList.remove('sc-orb-peer-pulse');
+              sc.peerPulseTimer = null;
+            }, 650);
+          }
+        }
+      }
+    }
+
+    if (sc.rafId === null) {
+      startActiveClockLoop(ctx);
     }
   }
 
   // --- Phase 2: Blind Countdown & STOP Tap ---
   function renderRoundActive(container, ctx) {
+    sc.latestCtx = ctx;
     const { state, toFarsiDigits } = ctx;
     const g = state.game;
     syncRoundTiming(g, state.serverOffsetMs);
 
+    const roomCode = (state.room && state.room.code) || '';
+    const hasHit = Boolean(g.viewerHasHit || sc.hitSubmittedKey === sc.activeRoundKey);
+    const activeKey = `${roomCode}:${g.roundNumber}:round_active:${Boolean(g.viewerAlive)}:${hasHit}`;
+    const existingRoot = container.querySelector('#sc-active-root');
+
+    if (sc.renderedKey === activeKey && existingRoot) {
+      patchRoundActiveInPlace(existingRoot, ctx);
+      return;
+    }
+
+    sc.renderedKey = activeKey;
+    sc.lastPeerRenderedKey = sc.lastPeerEventKey;
+
     const elapsedMs = Math.max(0, performance.now() - sc.localRoundStartPerf);
     const vis = getVisibleCountdownState(g.targetSeconds, elapsedMs);
-    const hasHit = g.viewerHasHit || sc.hitSubmittedKey === sc.activeRoundKey;
     const isFreshPeerPing = sc.lastPeerPingAt > 0 && Date.now() - sc.lastPeerPingAt < 2400;
 
     container.innerHTML = `
-      <main class="screen sc-active-screen">
+      <main id="sc-active-root" class="screen sc-active-screen">
         <div class="row" style="justify-content: space-between;">
           <span class="pill">⏱️ دور ${toFarsiDigits(g.roundNumber)}</span>
-          ${ctx.renderConnectionPill()}
+          <span id="sc-conn-slot">${ctx.renderConnectionPill()}</span>
         </div>
 
-        ${ctx.renderLateJoinOverlays()}
+        <div id="sc-late-join-slot">${ctx.renderLateJoinOverlays()}</div>
 
         <div class="sc-target-banner">
           🎯 زمان انتخابی: <strong>${toFarsiDigits(g.targetSeconds)} ثانیه</strong>
@@ -581,16 +807,9 @@
                 : 'ساعت مخفی شد! تو ذهنت بشمار و به‌موقع استاپ بزن...'
             }
           </div>
-          ${
-            g.hitCount > 0 && !hasHit && g.viewerAlive
-              ? `
-            <div class="sc-peer-ping ${isFreshPeerPing ? 'flash' : ''}">
-              🔔 ${isFreshPeerPing ? 'یک نفر الان استاپ زد!' : 'تا الان استاپ زدن:'}
-              <strong>${toFarsiDigits(g.hitCount)} از ${toFarsiDigits(g.aliveCount)} نفر</strong>
-            </div>
-          `
-              : ''
-          }
+          <div id="sc-peer-ping-slot">
+            ${buildPeerPingHtml(g, hasHit, isFreshPeerPing, toFarsiDigits)}
+          </div>
         </section>
 
         ${
@@ -602,7 +821,7 @@
               <div class="sc-locked-sub">
                 زمانت مخفیانه ثبت شد — وقتی همه بزنن یا وقت تموم بشه، نتایج نشون داده می‌شه!
               </div>
-              <div class="sc-progress-pill">
+              <div id="sc-hit-progress" class="sc-progress-pill">
                 ⏱ ${toFarsiDigits(g.hitCount)} از ${toFarsiDigits(g.aliveCount)} نفر زدن...
               </div>
             </section>
@@ -624,7 +843,7 @@
             <div style="color: #cbd5e1; font-size: 0.9rem; margin-bottom: 12px;">
               بازیکنان باقی‌مانده دارن تو ذهنشون شمارش معکوس می‌گیرن...
             </div>
-            <div class="sc-progress-pill">
+            <div id="sc-hit-progress" class="sc-progress-pill">
               ⏱ ${toFarsiDigits(g.hitCount)} از ${toFarsiDigits(g.aliveCount)} نفر استاپ زدن
             </div>
           </section>
@@ -644,7 +863,7 @@
         if (e && e.type === 'pointerdown') {
           e.preventDefault();
         }
-        submitStopHit(ctx);
+        submitStopHit(sc.latestCtx || ctx);
       };
       stopBtn.addEventListener('pointerdown', fire);
       stopBtn.addEventListener('click', fire);
@@ -655,6 +874,12 @@
 
   // --- Phase 3: Round Reveal, Elimination & Cumulative Penalty Ranking ---
   function renderRoundReveal(container, ctx) {
+    sc.latestCtx = ctx;
+    sc.renderedKey = null;
+    if (sc.peerPulseTimer) {
+      clearTimeout(sc.peerPulseTimer);
+      sc.peerPulseTimer = null;
+    }
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const res = g.lastRoundResult;
@@ -875,6 +1100,12 @@
 
   // --- Phase 4: Game Over Podium ---
   function renderGameOver(container, ctx) {
+    sc.latestCtx = ctx;
+    sc.renderedKey = null;
+    if (sc.peerPulseTimer) {
+      clearTimeout(sc.peerPulseTimer);
+      sc.peerPulseTimer = null;
+    }
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const isHost = state.you === state.room.hostId;

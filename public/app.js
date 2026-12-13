@@ -2093,7 +2093,7 @@
             <div class="sc-lobby-rules">
               <div class="sc-lobby-rule-item">💥 هر کی دیرتر از زمان بزنه حذف می‌شه!</div>
               <div class="sc-lobby-rule-item">📉 اگه همه به‌موقع بزنن، نفر آخر جدول (بدترین زمان) حذف می‌شه!</div>
-              <div class="sc-lobby-rule-item">🔔 هر کی دکمه رو بزنه صداش پخش می‌شه تا فشار رو بالا ببره!</div>
+              <div class="sc-lobby-rule-item">🔔 هر کی دکمه رو بزنه، شمارنده روی صفحه بقیه بالا می‌ره تا فشار بیشتر بشه!</div>
               <div class="sc-lobby-rule-item">🏆 هر دور میزبان زمان جدید می‌ده تا آخرین بازمانده قهرمان بشه!</div>
             </div>
           </section>

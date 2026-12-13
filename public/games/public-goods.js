@@ -8,6 +8,8 @@
     lastKnownPhase: null,
     lastUrgentSecond: null,
     animatedRevealKey: null,
+    renderedKey: null,
+    lastLateJoinHtml: null,
   };
 
   function playPgSound(ctx, kind) {
@@ -65,6 +67,65 @@
     pg.lastKnownPhase = null;
     pg.lastUrgentSecond = null;
     pg.animatedRevealKey = null;
+    pg.renderedKey = null;
+    pg.lastLateJoinHtml = null;
+  }
+
+  function renderBankrollStripHtml(bankrollStrip, youId, toFarsiDigits, escapeHtml) {
+    return bankrollStrip
+      .map((p, idx) => {
+        const isMe = p.id === youId;
+        return `
+          <span class="pg-wealth-pill ${idx === 0 ? 'rich' : ''} ${isMe ? 'me' : ''}">
+            <span dir="ltr">@${escapeHtml(p.username)}</span>: <strong>${toFarsiDigits(p.bankroll)}</strong>
+          </span>
+        `;
+      })
+      .join('');
+  }
+
+  function renderParticipantListHtml(participants, youId, toFarsiDigits, escapeHtml) {
+    return participants
+      .map((p) => {
+        const isMe = p.id === youId;
+        return `
+          <div class="sc-player-row ${p.locked ? 'ready' : ''} ${p.connected ? '' : 'offline'}">
+            <div class="player-name">
+              <span class="dot ${p.connected ? '' : 'off'}"></span>
+              <span>
+                <span dir="ltr">@${escapeHtml(p.username)}</span>${isMe ? ' (شما)' : ''}${p.isHost ? ' 👑' : ''}
+              </span>
+            </div>
+            <div class="row" style="gap: 8px;">
+              <span class="sc-penalty-mini">${toFarsiDigits(p.bankroll)} 🪙</span>
+              <span class="sc-ready-pill ${p.locked ? 'yes' : 'no'}">
+                ${p.locked ? '🔒 قفل شد' : '🤔 در حال انتخاب'}
+              </span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function patchConnSlot(container, ctx) {
+    const slot = container.querySelector('#pg-conn-slot');
+    if (!slot) return;
+    const html = ctx.renderConnectionPill();
+    if (slot.innerHTML !== html) {
+      slot.innerHTML = html;
+    }
+  }
+
+  function patchLateJoinSlot(container, ctx) {
+    const slot = container.querySelector('#pg-late-join-slot');
+    if (!slot) return;
+    const html = ctx.renderLateJoinOverlays();
+    if (pg.lastLateJoinHtml !== html) {
+      pg.lastLateJoinHtml = html;
+      slot.innerHTML = html;
+      ctx.bindLateJoinHandlers();
+    }
   }
 
   function formatMultiplierFa(mult, toFarsiDigits) {
@@ -186,8 +247,78 @@
     );
     const bailouts = Array.isArray(g.bailoutPlayers) ? g.bailoutPlayers : [];
 
+    const roomCode = (state.room && state.room.code) || '';
+    const renderedKey = `${roomCode}:${g.roundNumber}:${g.roundStartedAt || 0}:pot_contribute:${Boolean(g.viewerIsParticipant)}:${Boolean(g.viewerLocked)}:${maxCoins}:${isHost}`;
+    const canPatchInPlace = Boolean(
+      pg.renderedKey === renderedKey &&
+        container.querySelector('.pg-contribute-root') &&
+        (!g.viewerIsParticipant || g.viewerLocked || container.querySelector('#pg-amount-slider'))
+    );
+
+    if (canPatchInPlace) {
+      patchConnSlot(container, ctx);
+      patchLateJoinSlot(container, ctx);
+
+      const thresholdEl = container.querySelector('#pg-threshold-text');
+      if (thresholdEl) thresholdEl.textContent = `${toFarsiDigits(cfg.threshold)} سکه`;
+
+      const roomCoinsEl = container.querySelector('#pg-room-coins');
+      if (roomCoinsEl) roomCoinsEl.textContent = `${toFarsiDigits(cfg.totalRoomCoins)} سکه`;
+
+      const stripEl = container.querySelector('#pg-bankroll-strip');
+      if (stripEl) {
+        stripEl.innerHTML = renderBankrollStripHtml(
+          bankrollStrip,
+          state.you,
+          toFarsiDigits,
+          escapeHtml
+        );
+      }
+
+      const lockedCountEl = container.querySelector('#pg-locked-count');
+      if (lockedCountEl) {
+        lockedCountEl.textContent = `${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} نفر قفل کردن`;
+      }
+
+      const allocPillEl = container.querySelector('#pg-allocator-locked-pill');
+      if (allocPillEl) {
+        allocPillEl.textContent = `${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} قفل`;
+      }
+
+      const lockedBadgeEl = container.querySelector('#pg-locked-card-badge');
+      if (lockedBadgeEl) {
+        lockedBadgeEl.textContent = `✅ انتخابت قفل شد! منتظر بقیه (${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)})`;
+      }
+
+      const specLockedEl = container.querySelector('#pg-spectator-locked-sub');
+      if (specLockedEl) {
+        specLockedEl.textContent = `بازیکنان دارن مخفیانه از موجودی‌شون تو صندوق می‌ذارن (${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} قفل شد)`;
+      }
+
+      const playerListEl = container.querySelector('#pg-player-list');
+      if (playerListEl) {
+        playerListEl.innerHTML = renderParticipantListHtml(
+          participants,
+          state.you,
+          toFarsiDigits,
+          escapeHtml
+        );
+      }
+
+      if (hasTimer && pg.timerInterval === null) {
+        startRoundTimerLoop(ctx);
+      } else if (!hasTimer) {
+        stopTimerLoop();
+      }
+      return;
+    }
+
+    const lateJoinHtml = ctx.renderLateJoinOverlays();
+    pg.renderedKey = renderedKey;
+    pg.lastLateJoinHtml = lateJoinHtml;
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen pg-contribute-root">
         <div class="row" style="justify-content: space-between;">
           <span class="pill">💰 دور ${toFarsiDigits(g.roundNumber)} از ${toFarsiDigits(g.totalRounds)}</span>
           <div class="row" style="gap: 8px;">
@@ -196,11 +327,11 @@
                 ? `<span id="pg-live-timer" class="pill pg-timer-pill ${remSec <= 10 ? 'urgent' : ''}">⏱ ${toFarsiDigits(remSec)} ثانیه</span>`
                 : '<span class="pill pg-unlimited-pill">∞ بدون محدودیت</span>'
             }
-            ${ctx.renderConnectionPill()}
+            <span id="pg-conn-slot">${ctx.renderConnectionPill()}</span>
           </div>
         </div>
 
-        ${ctx.renderLateJoinOverlays()}
+        <div id="pg-late-join-slot">${lateJoinHtml}</div>
 
         ${
           bailouts.length > 0
@@ -238,7 +369,7 @@
             <div class="pg-econ-main">
               <div class="pg-econ-target-label">🎯 هدف این دور (${toFarsiDigits(cfg.targetPercentInt)}٪ کل جمع)</div>
               <div class="pg-econ-target-row">
-                <span class="pg-econ-target-val">${toFarsiDigits(cfg.threshold)} سکه</span>
+                <span id="pg-threshold-text" class="pg-econ-target-val">${toFarsiDigits(cfg.threshold)} سکه</span>
                 <span class="pg-mult-badge ${cfg.isGoldenPotRound ? 'golden' : ''}">ضریب ${formatMultiplierFa(cfg.multiplier, toFarsiDigits)}</span>
               </div>
             </div>
@@ -247,7 +378,7 @@
           <div class="pg-goal-grid-2">
             <div class="pg-goal-tile">
               <div class="pg-goal-label">💰 کل سکه‌های جمع</div>
-              <div class="pg-goal-val gold">${toFarsiDigits(cfg.totalRoomCoins)} سکه</div>
+              <div id="pg-room-coins" class="pg-goal-val gold">${toFarsiDigits(cfg.totalRoomCoins)} سکه</div>
             </div>
             <div class="pg-goal-tile">
               <div class="pg-goal-label">🏦 موجودی فعلی تو</div>
@@ -260,17 +391,8 @@
               ? `
             <div class="pg-wealth-strip-wrap">
               <div class="pg-wealth-strip-title">💸 موجودی فعلی جمع (کی پولدارتره؟ 👀)</div>
-              <div class="pg-wealth-strip">
-                ${bankrollStrip
-                  .map((p, idx) => {
-                    const isMe = p.id === state.you;
-                    return `
-                      <span class="pg-wealth-pill ${idx === 0 ? 'rich' : ''} ${isMe ? 'me' : ''}">
-                        <span dir="ltr">@${escapeHtml(p.username)}</span>: <strong>${toFarsiDigits(p.bankroll)}</strong>
-                      </span>
-                    `;
-                  })
-                  .join('')}
+              <div id="pg-bankroll-strip" class="pg-wealth-strip">
+                ${renderBankrollStripHtml(bankrollStrip, state.you, toFarsiDigits, escapeHtml)}
               </div>
             </div>
           `
@@ -290,7 +412,7 @@
           <section class="card pg-spectator-card">
             <div style="font-size: 1.5rem; margin-bottom: 6px;">🍿</div>
             <div style="font-weight: 800; color: #fde68a;">شما تماشاگر این دور هستید</div>
-            <div style="font-size: 0.86rem; color: #cbd5e1; margin-top: 6px;">
+            <div id="pg-spectator-locked-sub" style="font-size: 0.86rem; color: #cbd5e1; margin-top: 6px;">
               بازیکنان دارن مخفیانه از موجودی‌شون تو صندوق می‌ذارن (${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} قفل شد)
             </div>
           </section>
@@ -298,7 +420,7 @@
             : g.viewerLocked
             ? `
           <section class="card pg-locked-card">
-            <div class="pg-locked-badge">✅ انتخابت قفل شد! منتظر بقیه (${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)})</div>
+            <div id="pg-locked-card-badge" class="pg-locked-badge">✅ انتخابت قفل شد! منتظر بقیه (${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)})</div>
             <div class="pg-locked-private">
               انتخاب مخفی تو: <strong>${toFarsiDigits(g.viewerContribution)} سکه در صندوق</strong> &nbsp;|&nbsp;
               <strong>${toFarsiDigits(Math.max(0, maxCoins - g.viewerContribution))} سکه باقی‌مانده در جیب</strong>
@@ -312,7 +434,7 @@
           <section class="card pg-allocator-card">
             <div class="card-title" style="margin-bottom: 10px;">
               <span>🪙 از موجودیت چقدر می‌ذاری تو صندوق؟</span>
-              <span class="hub-pill-live">${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} قفل</span>
+              <span id="pg-allocator-locked-pill" class="hub-pill-live">${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} قفل</span>
             </div>
 
             <div class="pg-split-preview">
@@ -382,32 +504,12 @@
         <section class="card">
           <div class="card-title">
             <span>👥 وضعیت بازیکنان</span>
-            <span style="font-size: 0.8rem; color: var(--text-muted);">
+            <span id="pg-locked-count" style="font-size: 0.8rem; color: var(--text-muted);">
               ${toFarsiDigits(g.lockedCount)} از ${toFarsiDigits(g.totalParticipants)} نفر قفل کردن
             </span>
           </div>
-          <div class="sc-player-list">
-            ${participants
-              .map((p) => {
-                const isMe = p.id === state.you;
-                return `
-                  <div class="sc-player-row ${p.locked ? 'ready' : ''} ${p.connected ? '' : 'offline'}">
-                    <div class="player-name">
-                      <span class="dot ${p.connected ? '' : 'off'}"></span>
-                      <span>
-                        <span dir="ltr">@${escapeHtml(p.username)}</span>${isMe ? ' (شما)' : ''}${p.isHost ? ' 👑' : ''}
-                      </span>
-                    </div>
-                    <div class="row" style="gap: 8px;">
-                      <span class="sc-penalty-mini">${toFarsiDigits(p.bankroll)} 🪙</span>
-                      <span class="sc-ready-pill ${p.locked ? 'yes' : 'no'}">
-                        ${p.locked ? '🔒 قفل شد' : '🤔 در حال انتخاب'}
-                      </span>
-                    </div>
-                  </div>
-                `;
-              })
-              .join('')}
+          <div id="pg-player-list" class="sc-player-list">
+            ${renderParticipantListHtml(participants, state.you, toFarsiDigits, escapeHtml)}
           </div>
         </section>
 
@@ -516,6 +618,8 @@
 
   // --- Phase 2: Pot Reveal ---
   function renderPotReveal(container, ctx) {
+    pg.renderedKey = null;
+    pg.lastLateJoinHtml = null;
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const res = g.lastPotResult;
@@ -795,17 +899,64 @@
     const [f1, f2] = f.finalists;
     const counts = f.spectatorBetCounts || { both_split: 0, one_steals: 0, both_steal: 0 };
 
+    const roomCode = (state.room && state.room.code) || '';
+    const viewerChoiceLocked = Boolean(f.viewerFinaleChoice);
+    const renderedKey = `${roomCode}:finale_negotiate:${Boolean(f.viewerIsFinalist)}:${viewerChoiceLocked}:${isHost}`;
+    const canPatchInPlace = Boolean(
+      pg.renderedKey === renderedKey &&
+        container.querySelector('.pg-finale-root') &&
+        (!f.viewerIsFinalist || viewerChoiceLocked || container.querySelector('#btn-pg-split'))
+    );
+
+    if (canPatchInPlace) {
+      patchConnSlot(container, ctx);
+      patchLateJoinSlot(container, ctx);
+
+      [f1, f2].forEach((fn, idx) => {
+        const cardEl = container.querySelector(`#pg-finalist-card-${idx}`);
+        if (cardEl) cardEl.classList.toggle('locked', Boolean(fn.locked));
+        const statusEl = container.querySelector(`#pg-finalist-status-${idx}`);
+        if (statusEl) statusEl.textContent = fn.locked ? '🔒 قفل شد' : '🗣️ در حال مذاکره';
+      });
+
+      const betSummaryEl = container.querySelector('#pg-spectator-bets-summary');
+      if (betSummaryEl) {
+        betSummaryEl.textContent = `${toFarsiDigits(f.spectatorBetTotal)} رای`;
+      }
+
+      container.querySelectorAll('[data-pg-bet]').forEach((btn) => {
+        const key = btn.dataset.pgBet;
+        btn.classList.toggle('active', f.viewerSpectatorBet === key);
+        const countEl = btn.querySelector('.pg-bet-count');
+        if (countEl) {
+          countEl.textContent = `${toFarsiDigits(counts[key] || 0)} نفر`;
+        }
+      });
+
+      const confirmedSlot = container.querySelector('#pg-bet-confirmed-slot');
+      if (confirmedSlot) {
+        confirmedSlot.innerHTML = f.viewerSpectatorBet
+          ? `<div class="pg-bet-confirmed">✅ پیش‌بینیت ثبت شد: ${betLabelFa(f.viewerSpectatorBet)}</div>`
+          : '';
+      }
+      return;
+    }
+
+    const lateJoinHtml = ctx.renderLateJoinOverlays();
+    pg.renderedKey = renderedKey;
+    pg.lastLateJoinHtml = lateJoinHtml;
+
     container.innerHTML = `
-      <main class="screen">
+      <main class="screen pg-finale-root">
         <div class="row" style="justify-content: space-between;">
           <span class="pill" style="border-color: rgba(251, 191, 36, 0.5); color: #fde047;">🏆 فینال گلدن بالز</span>
           <div class="row" style="gap: 8px;">
-            ${ctx.renderConnectionPill()}
+            <span id="pg-conn-slot">${ctx.renderConnectionPill()}</span>
             ${isHost ? '<button id="btn-pg-fin-lobby" class="btn btn-danger btn-sm">لابی</button>' : ''}
           </div>
         </div>
 
-        ${ctx.renderLateJoinOverlays()}
+        <div id="pg-late-join-slot">${lateJoinHtml}</div>
 
         <section class="spotlight pg-finale-stage">
           <div class="hero-badge" style="background: rgba(245, 158, 11, 0.24); border-color: rgba(251, 191, 36, 0.55); color: #fef08a;">
@@ -813,18 +964,18 @@
           </div>
 
           <div class="pg-vs-row">
-            <div class="pg-finalist-card ${f1.locked ? 'locked' : ''}">
+            <div id="pg-finalist-card-0" class="pg-finalist-card ${f1.locked ? 'locked' : ''}">
               <div class="pg-finalist-name" dir="ltr">@${escapeHtml(f1.username)}</div>
               <div class="pg-finalist-coins">${toFarsiDigits(f1.preFinaleBankroll)} 🪙</div>
-              <div class="pg-finalist-status">${f1.locked ? '🔒 قفل شد' : '🗣️ در حال مذاکره'}</div>
+              <div id="pg-finalist-status-0" class="pg-finalist-status">${f1.locked ? '🔒 قفل شد' : '🗣️ در حال مذاکره'}</div>
             </div>
 
             <div class="pg-vs-badge">VS</div>
 
-            <div class="pg-finalist-card ${f2.locked ? 'locked' : ''}">
+            <div id="pg-finalist-card-1" class="pg-finalist-card ${f2.locked ? 'locked' : ''}">
               <div class="pg-finalist-name" dir="ltr">@${escapeHtml(f2.username)}</div>
               <div class="pg-finalist-coins">${toFarsiDigits(f2.preFinaleBankroll)} 🪙</div>
-              <div class="pg-finalist-status">${f2.locked ? '🔒 قفل شد' : '🗣️ در حال مذاکره'}</div>
+              <div id="pg-finalist-status-1" class="pg-finalist-status">${f2.locked ? '🔒 قفل شد' : '🗣️ در حال مذاکره'}</div>
             </div>
           </div>
 
@@ -877,7 +1028,7 @@
           <section class="card pg-bet-card">
             <div class="card-title" style="margin-bottom: 8px;">
               <span>🎲 پیش‌بینی تماشاگرها</span>
-              <span class="hub-pill-live">${toFarsiDigits(f.spectatorBetTotal)} رای</span>
+              <span id="pg-spectator-bets-summary" class="hub-pill-live">${toFarsiDigits(f.spectatorBetTotal)} رای</span>
             </div>
             <p style="margin: 0 0 12px; font-size: 0.86rem; color: #cbd5e1;">
               حدس بزن آخر این مذاکره چی می‌شه!
@@ -896,11 +1047,13 @@
                 <span class="pg-bet-count">${toFarsiDigits(counts.both_steal)} نفر</span>
               </button>
             </div>
-            ${
-              f.viewerSpectatorBet
-                ? `<div class="pg-bet-confirmed">✅ پیش‌بینیت ثبت شد: ${betLabelFa(f.viewerSpectatorBet)}</div>`
-                : ''
-            }
+            <div id="pg-bet-confirmed-slot">
+              ${
+                f.viewerSpectatorBet
+                  ? `<div class="pg-bet-confirmed">✅ پیش‌بینیت ثبت شد: ${betLabelFa(f.viewerSpectatorBet)}</div>`
+                  : ''
+              }
+            </div>
           </section>
         `
         }
@@ -946,6 +1099,8 @@
 
   // --- Phase 4: Game Over ---
   function renderGameOver(container, ctx) {
+    pg.renderedKey = null;
+    pg.lastLateJoinHtml = null;
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const isHost = state.you === state.room.hostId;

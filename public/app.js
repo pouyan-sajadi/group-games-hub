@@ -1215,8 +1215,8 @@
     $app.innerHTML = `
       <main class="screen">
         <div class="hero">
-          <div class="hero-badge">🎉 هاب بازی‌های دورهمی ۴ تا ۱۶ نفره</div>
-          <h1>هدزآپ فارسی</h1>
+          <div class="hero-badge">🎉 بازی‌های گروهی ۲ تا ۱۶ نفره</div>
+          <h1>بازی‌های دورهمی</h1>
           <p>بدون نیاز به رمز عبور — فقط با نام کاربریت وارد جمع دوستان شو!</p>
         </div>
 
@@ -1240,9 +1240,9 @@
             class="input"
             type="text"
             maxlength="32"
-            autocomplete="username"
+            autocomplete="off"
             autocapitalize="none"
-            placeholder="مثلاً: pouyan یا سارا_۲۳"
+            placeholder="نام کاربری"
             value="${escapeHtml(state.authInput)}"
           />
 
@@ -1949,7 +1949,6 @@
       ? Number(settings.wwQuestionMinutes)
       : 4;
     const wwRounds = [1, 2, 3, 5].includes(Number(settings.wwRounds)) ? Number(settings.wwRounds) : 3;
-    const wwCategory = settings.wwCategory || 'mix';
     const wwPlayerCount = players.length;
     const wwAutoWolves =
       wwPlayerCount <= 6 ? 1 : wwPlayerCount <= 10 ? 2 : wwPlayerCount <= 14 ? 3 : 4;
@@ -1964,10 +1963,6 @@
       0,
       wwPlayerCount - 1 - wwEffectiveWolves - wwEffectiveMerlins
     );
-    const wwCategoryOptions =
-      state.categories.length > 0
-        ? state.categories.map((c) => ({ id: c.id, name: `${c.emoji} ${c.name}` }))
-        : [{ id: 'mix', name: '🎲 مخلوط همه‌چیز (شانسی!)' }];
     const me = players.find((p) => p.id === state.you);
     const bluePlayers = players.filter((p) => p.team === 'blue');
     const redPlayers = players.filter((p) => p.team === 'red');
@@ -2263,7 +2258,7 @@
             </div>
 
             <label class="field-label">تعداد دورها (شهردار هر دور عوض می‌شه)</label>
-            <div class="seg-group" style="margin-bottom: 14px;">
+            <div class="seg-group">
               ${[1, 2, 3, 5]
                 .map(
                   (r) => `
@@ -2273,18 +2268,6 @@
                 )
                 .join('')}
             </div>
-
-            <label class="field-label" for="select-ww-category">دسته‌بندی کلمات فارسی</label>
-            <select id="select-ww-category" class="input" ${!isHost ? 'disabled' : ''}>
-              ${wwCategoryOptions
-                .map(
-                  (opt) => `
-                <option value="${opt.id}" ${wwCategory === opt.id ? 'selected' : ''}>
-                  ${escapeHtml(opt.name)}
-                </option>`
-                )
-                .join('')}
-            </select>
           </section>
         `
             : `
@@ -2548,12 +2531,6 @@
           })
         );
       });
-      const selectWwCat = document.getElementById('select-ww-category');
-      if (selectWwCat) {
-        selectWwCat.addEventListener('change', (e) => {
-          sendWS({ type: 'update_settings', settings: { wwCategory: e.target.value } });
-        });
-      }
       document.getElementById('btn-start-game').addEventListener('click', () => {
         ensureAudio();
         state.showQr = false;

@@ -382,7 +382,7 @@
           <div class="ww-phase-sub">
             ${
               isMayor
-                ? 'تو شهردار این دوری! یکی از ۳ کلمه زیر رو انتخاب کن تا بقیه با سوالای بله/نه پیداش کنن.'
+                ? 'تو شهردار این دوری! یکی از ۵ کلمه زیر (از ۵ دسته مختلف) رو انتخاب کن تا بقیه با سوالای بله/نه پیداش کنن.'
                 : `👑 <span dir="ltr">@${escapeHtml(g.mayorUsername)}</span> شهردار این دوره و داره کلمه مخفی رو انتخاب می‌کنه...`
             }
           </div>
@@ -394,7 +394,7 @@
           <section class="card">
             <div class="card-title" style="margin-bottom: 10px;">
               <span>📚 کلمه این دور رو انتخاب کن</span>
-              <span style="font-size: 0.78rem; color: var(--text-muted);">${escapeHtml(g.category.emoji)} ${escapeHtml(g.category.name)}</span>
+              <span style="font-size: 0.78rem; color: var(--text-muted);">🎲 ۵ دسته مختلف</span>
             </div>
 
             <div class="ww-word-choices">
@@ -419,8 +419,8 @@
             >
               ${
                 g.rerollsRemaining > 0
-                  ? '🎲 ۳ کلمه جدید (۱ بار فرصت تغییر)'
-                  : '🎲 فرصت تغییر کلمات استفاده شد'
+                  ? '🎲 تعویض ۵ کلمه (۱ بار فرصت تغییر)'
+                  : '🎲 فرصت تعویض کلمات استفاده شد'
               }
             </button>
           </section>

@@ -1,4 +1,4 @@
-const { getWordsForCategory, getCategoryMeta } = require('../../data/farsi-words');
+const { CATEGORIES } = require('../../data/farsi-words');
 
 const MIN_PLAYERS = 4;
 const MAX_PLAYERS = 16;
@@ -122,7 +122,6 @@ class WerewordsGame {
     this.merlinsSetting = 1;
     this.questionMinutes = 4;
     this.totalRounds = 3;
-    this.category = 'mix';
 
     // Game-level tracking
     this.turnOrder = []; // playerId[]
@@ -202,24 +201,32 @@ class WerewordsGame {
       );
   }
 
-  _dealThreeWords(excludeWords = new Set()) {
-    const fullPool = getWordsForCategory(this.category);
-    let available = fullPool.filter(
-      (item) => !this.usedWords.has(item.word) && !excludeWords.has(item.word)
-    );
+  _dealFiveCategoryWords(excludeWords = new Set()) {
+    const selectedCats = shuffleArray(CATEGORIES).slice(0, 5);
+    const picked = [];
 
-    if (available.length < 3) {
-      this.usedWords.clear();
-      available = fullPool.filter((item) => !excludeWords.has(item.word));
-      if (available.length < 3) {
-        available = fullPool;
+    for (const cat of selectedCats) {
+      let available = cat.words.filter(
+        (w) => !this.usedWords.has(w) && !excludeWords.has(w)
+      );
+      if (available.length === 0) {
+        available = cat.words.filter((w) => !excludeWords.has(w));
+      }
+      if (available.length === 0) {
+        available = cat.words;
+      }
+      const chosenWord = available[Math.floor(Math.random() * available.length)];
+      if (chosenWord) {
+        this.usedWords.add(chosenWord);
+        picked.push({
+          word: chosenWord,
+          categoryId: cat.id,
+          categoryName: cat.name,
+          categoryEmoji: cat.emoji,
+        });
       }
     }
 
-    const picked = shuffleArray(available).slice(0, 3);
-    for (const item of picked) {
-      this.usedWords.add(item.word);
-    }
     return picked;
   }
 
@@ -246,7 +253,6 @@ class WerewordsGame {
       ? Number(s.wwQuestionMinutes)
       : 4;
     this.totalRounds = [1, 2, 3, 5].includes(Number(s.wwRounds)) ? Number(s.wwRounds) : 3;
-    this.category = typeof s.wwCategory === 'string' && s.wwCategory ? s.wwCategory : 'mix';
 
     this.gameStartedAt = Date.now();
     this.gameCompletedEmitted = false;
@@ -320,7 +326,7 @@ class WerewordsGame {
     this.phase = 'mayor_pick';
     this.phaseStartedAt = Date.now();
     this.phaseEndsAt = null;
-    this.candidateWords = this._dealThreeWords();
+    this.candidateWords = this._dealFiveCategoryWords();
     this.rerollsRemaining = MAX_REROLLS_PER_ROUND;
     this.secretWord = null;
     this.roles.clear();
@@ -349,7 +355,7 @@ class WerewordsGame {
 
     const prevSet = new Set(this.candidateWords.map((w) => w.word));
     this.rerollsRemaining -= 1;
-    this.candidateWords = this._dealThreeWords(prevSet);
+    this.candidateWords = this._dealFiveCategoryWords(prevSet);
     this.broadcast();
     return { ok: true };
   }
@@ -1024,7 +1030,7 @@ class WerewordsGame {
       };
     }
 
-    const catMeta = getCategoryMeta(this.category);
+    const catMeta = { id: 'mix', name: '۵ دسته مختلف', emoji: '🎲' };
 
     return {
       gameType: 'werewords-insider',

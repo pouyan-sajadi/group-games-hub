@@ -351,9 +351,6 @@ class PublicGoodsGame {
     const multipliedPot = potSucceeded ? Math.round(totalPot * cfg.multiplier) : 0;
     const sharePerPlayer = potSucceeded ? Math.round((totalPot * cfg.multiplier) / N) : 0;
 
-    // Distribution buckets by share of each player's own bankroll:
-    // zero: 0 coins (0%) | low: 1–39% | mid: 40–69% | high: 70–100%
-    const distribution = { zero: 0, low: 0, mid: 0, high: 0 };
     this._lastPotPrivateByPlayer.clear();
 
     for (const r of rows) {
@@ -371,15 +368,6 @@ class PublicGoodsGame {
         r.ps.bankroll = newBankroll;
         r.ps.totalDonated += r.donated;
         r.ps.roundsPlayed += 1;
-      }
-
-      if (r.donated === 0) {
-        distribution.zero += 1;
-      } else {
-        const exactPct = r.startingBankroll > 0 ? (r.donated / r.startingBankroll) * 100 : 0;
-        if (exactPct < 40) distribution.low += 1;
-        else if (exactPct < 70) distribution.mid += 1;
-        else distribution.high += 1;
       }
 
       this._lastPotPrivateByPlayer.set(r.playerId, {
@@ -452,7 +440,6 @@ class PublicGoodsGame {
       potSucceeded,
       multipliedPot,
       sharePerPlayer,
-      distribution,
       stingiest,
       auditZeroDonors,
       fullBreakdown,

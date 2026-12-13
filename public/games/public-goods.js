@@ -705,30 +705,6 @@
         }
 
         <section class="card">
-          <div class="card-title" style="margin-bottom: 10px;">
-            <span>📊 توزیع ناشناس (بر اساس درصد موجودی هر نفر)</span>
-          </div>
-          <div class="pg-dist-grid">
-            <div class="pg-dist-tile zero">
-              <div class="pg-dist-range">۰ سکه (۰٪)</div>
-              <div class="pg-dist-count">${toFarsiDigits(res.distribution.zero)} نفر</div>
-            </div>
-            <div class="pg-dist-tile low">
-              <div class="pg-dist-range">کم (۱–۳۹٪)</div>
-              <div class="pg-dist-count">${toFarsiDigits(res.distribution.low)} نفر</div>
-            </div>
-            <div class="pg-dist-tile mid">
-              <div class="pg-dist-range">متوسط (۴۰–۶۹٪)</div>
-              <div class="pg-dist-count">${toFarsiDigits(res.distribution.mid)} نفر</div>
-            </div>
-            <div class="pg-dist-tile high">
-              <div class="pg-dist-range">دست‌ودلباز (۷۰–۱۰۰٪)</div>
-              <div class="pg-dist-count">${toFarsiDigits(res.distribution.high)} نفر</div>
-            </div>
-          </div>
-        </section>
-
-        <section class="card">
           <div class="card-title">
             <span>🏅 جدول سکه‌ها</span>
             ${

@@ -559,6 +559,9 @@
         if (window.PublicGoodsUI && typeof window.PublicGoodsUI.onStateUpdate === 'function') {
           window.PublicGoodsUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
         }
+        if (window.WerewordsUI && typeof window.WerewordsUI.onStateUpdate === 'function') {
+          window.WerewordsUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
+        }
 
         if (msg.lastAction && isActiveMe) {
           if (msg.lastAction.by !== state.you) {
@@ -613,6 +616,9 @@
     }
     if (window.PublicGoodsUI && typeof window.PublicGoodsUI.cleanup === 'function') {
       window.PublicGoodsUI.cleanup();
+    }
+    if (window.WerewordsUI && typeof window.WerewordsUI.cleanup === 'function') {
+      window.WerewordsUI.cleanup();
     }
     clearRoomSession();
     state.showQr = false;
@@ -1048,6 +1054,15 @@
         descriptionFa: 'با ۲۰ سکه شروع کن! هدف صندوق هر دور بر اساس کل سکه‌های جمع بالا می‌ره؛ همکاری کن یا حرص بزن، و در آخر فینال تقسیم یا دزدی!',
       };
     }
+    if (gameType === 'werewords-insider') {
+      return {
+        id: 'werewords-insider',
+        nameFa: 'کلمه مخفی / گرگینه',
+        nameEn: 'Werewords × Insider',
+        emoji: '🐺',
+        descriptionFa: 'سوال بله و نه بپرس تا کلمه رو پیدا کنی — ولی مراقب گرگینه‌ها و مرلین باش!',
+      };
+    }
     return {
       id: gameType || 'headsup',
       nameFa: 'هدزآپ فارسی',
@@ -1336,6 +1351,14 @@
               maxPlayers: 16,
               descriptionFa: 'با ۲۰ سکه شروع کن! هدف پویا بر اساس کل سکه‌های جمع و در آخر فینال تقسیم یا دزدی!',
             },
+            {
+              id: 'werewords-insider',
+              nameFa: 'کلمه مخفی / گرگینه',
+              emoji: '🐺',
+              minPlayers: 4,
+              maxPlayers: 16,
+              descriptionFa: 'سوال بله و نه بپرس تا کلمه رو پیدا کنی — ولی مراقب گرگینه‌ها و مرلین باش!',
+            },
           ];
 
     if (!liveGames.some((g) => g.id === state.selectedHomeGame)) {
@@ -1378,6 +1401,8 @@
                     ? 'شمارش معکوس پنهان و حذفی'
                     : g.id === 'public-goods'
                     ? 'صندوق مشترک، اعتماد یا خیانت و فینال تقسیم یا دزدی!'
+                    : g.id === 'werewords-insider'
+                    ? 'سوال بله و نه، گرگینه و مرلین!'
                     : 'حدس کلمه فارسی روی پیشونی';
                 return `
                   <button
@@ -1835,6 +1860,13 @@
     ) {
       return window.PublicGoodsUI.render($app, getStopClockCtx());
     }
+    if (
+      state.room.settings.gameType === 'werewords-insider' &&
+      window.WerewordsUI &&
+      typeof window.WerewordsUI.render === 'function'
+    ) {
+      return window.WerewordsUI.render($app, getStopClockCtx());
+    }
     if (phase === 'turn_ready') return renderTurnReady();
     if (phase === 'turn_countdown') return renderTurnCountdown();
     if (phase === 'turn_active') return renderTurnActive();
@@ -1893,7 +1925,8 @@
     const isHost = state.you === hostId;
     const isStopClock = settings.gameType === 'stop-clock';
     const isPublicGoods = settings.gameType === 'public-goods';
-    const isTeamGame = !isStopClock && !isPublicGoods;
+    const isWerewords = settings.gameType === 'werewords-insider';
+    const isTeamGame = !isStopClock && !isPublicGoods && !isWerewords;
     const pgRounds = [3, 5, 7].includes(Number(settings.pgRounds)) ? Number(settings.pgRounds) : 5;
     const pgRoundDuration = [0, 60, 120].includes(Number(settings.pgRoundDuration))
       ? Number(settings.pgRoundDuration)
@@ -1904,6 +1937,42 @@
     const pgGoldenBalls =
       typeof settings.pgGoldenBalls === 'boolean' ? settings.pgGoldenBalls : true;
     const pgTwists = typeof settings.pgTwists === 'boolean' ? settings.pgTwists : true;
+    // Werewords x Insider settings & live role-composition preview
+    const wwMode = settings.wwMode === 'insider' ? 'insider' : 'werewords';
+    const wwWerewolves =
+      settings.wwWerewolves === 'auto'
+        ? 'auto'
+        : [1, 2, 3, 4].includes(Number(settings.wwWerewolves))
+        ? Number(settings.wwWerewolves)
+        : 'auto';
+    const wwMerlins = [0, 1, 2].includes(Number(settings.wwMerlins)) ? Number(settings.wwMerlins) : 1;
+    const wwQuestionMinutes = [3, 4, 5, 6].includes(Number(settings.wwQuestionMinutes))
+      ? Number(settings.wwQuestionMinutes)
+      : 4;
+    const wwRounds = [1, 2, 3, 5].includes(Number(settings.wwRounds)) ? Number(settings.wwRounds) : 3;
+    const wwCategory = settings.wwCategory || 'mix';
+    const wwPlayerCount = players.length;
+    const wwAutoWolves =
+      wwPlayerCount <= 6 ? 1 : wwPlayerCount <= 10 ? 2 : wwPlayerCount <= 14 ? 3 : 4;
+    const wwReqWolves = wwWerewolves === 'auto' ? wwAutoWolves : wwWerewolves;
+    const wwExceedsSeats =
+      wwMode === 'werewords' && wwPlayerCount >= 1 && 1 + wwReqWolves + wwMerlins > wwPlayerCount;
+    const wwEffectiveWolves =
+      wwMode === 'werewords'
+        ? Math.max(1, Math.min(wwReqWolves, Math.max(1, wwPlayerCount - 1)))
+        : 0;
+    const wwEffectiveMerlins =
+      wwMode === 'werewords'
+        ? Math.max(0, Math.min(wwMerlins, Math.max(0, wwPlayerCount - 1 - wwEffectiveWolves)))
+        : 0;
+    const wwEffectiveVillagers =
+      wwMode === 'insider'
+        ? Math.max(0, wwPlayerCount - 2)
+        : Math.max(0, wwPlayerCount - 1 - wwEffectiveWolves - wwEffectiveMerlins);
+    const wwCategoryOptions =
+      state.categories.length > 0
+        ? state.categories.map((c) => ({ id: c.id, name: `${c.emoji} ${c.name}` }))
+        : [{ id: 'mix', name: '🎲 مخلوط همه‌چیز (شانسی!)' }];
     const me = players.find((p) => p.id === state.you);
     const bluePlayers = players.filter((p) => p.team === 'blue');
     const redPlayers = players.filter((p) => p.team === 'red');
@@ -2111,6 +2180,150 @@
             </div>
           </section>
         `
+            : isWerewords
+            ? `
+          <section class="card ww-rules-card">
+            <div class="card-title" style="margin-bottom: 8px;">
+              <span>📖 قوانین در ۲۰ ثانیه</span>
+              <span class="hub-pill-live">${wwMode === 'insider' ? '🕵️ حالت نفوذی' : '🐺 حالت گرگینه'}</span>
+            </div>
+            ${
+              wwMode === 'insider'
+                ? `
+              <ol class="ww-rules-list">
+                <li>۱ نفر <strong>شهردار</strong> کلمه رو انتخاب می‌کنه و ۱ نفر <strong>نفوذی</strong> هم کلمه رو می‌دونه.</li>
+                <li>همه باید کمک کنن کلمه پیدا بشه (وگرنه همه می‌بازن!) — ولی <strong>نفوذی</strong> باید تابلو نشه!</li>
+                <li>اگه کلمه پیدا شد، همه رای می‌دن <strong>نفوذی</strong> کی بود.</li>
+              </ol>
+            `
+                : `
+              <ol class="ww-rules-list">
+                <li>۱ نفر <strong>شهردار</strong> کلمه مخفی رو انتخاب می‌کنه و فقط با بله/نه جواب می‌ده.</li>
+                <li><strong>مرلین</strong> (شهروند) و <strong>گرگینه‌ها</strong> (تیم بد) هم کلمه رو می‌دونن! مرلین زیرپوستی کمک می‌کنه و گرگینه‌ها منحرف می‌کنن.</li>
+                <li>اگه کلمه پیدا شد، گرگینه‌ها ۱ شانس برای <strong>شکار مرلین</strong> دارن! اگه پیدا نشد، شهروندها باید <strong>گرگینه</strong> رو پیدا کنن.</li>
+              </ol>
+            `
+            }
+          </section>
+
+          <section class="card ww-lobby-card">
+            <div class="card-title">
+              <span>🐺 تنظیمات کلمه مخفی / گرگینه</span>
+              ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
+            </div>
+
+            ${
+              wwPlayerCount < 4
+                ? `
+              <div class="ww-comp-pill warn">
+                ⚠️ برای شروع حداقل ۴ بازیکن لازمه (الان ${toFarsiDigits(wwPlayerCount)} نفر در اتاق هستن)
+              </div>
+            `
+                : wwExceedsSeats
+                ? `
+              <div class="ww-comp-pill warn">
+                ⚠️ تعداد گرگینه و مرلین (${toFarsiDigits(wwReqWolves + wwMerlins)}) با ۱ شهردار از ظرفیت ${toFarsiDigits(wwPlayerCount)} نفر بیشتره! کمترش کن یا خودکار تنظیم می‌شه.
+              </div>
+            `
+                : `
+              <div class="ww-comp-pill ok">
+                🎭 ترکیب این دور (${toFarsiDigits(wwPlayerCount)} نفر):
+                ${
+                  wwMode === 'insider'
+                    ? `۱ شهردار • ۱ نفوذی • ${toFarsiDigits(wwEffectiveVillagers)} شهروند`
+                    : `۱ شهردار • ${toFarsiDigits(wwEffectiveWolves)} گرگینه${wwEffectiveMerlins > 0 ? ` • ${toFarsiDigits(wwEffectiveMerlins)} مرلین` : ''} • ${toFarsiDigits(wwEffectiveVillagers)} شهروند`
+                }
+              </div>
+            `
+            }
+
+            <label class="field-label">حالت بازی</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              <button class="seg-btn ${wwMode === 'werewords' ? 'active' : ''}" data-ww-mode="werewords" ${!isHost ? 'disabled' : ''}>
+                🐺 گرگینه (Werewords)
+              </button>
+              <button class="seg-btn ${wwMode === 'insider' ? 'active' : ''}" data-ww-mode="insider" ${!isHost ? 'disabled' : ''}>
+                🕵️ نفوذی (Insider)
+              </button>
+            </div>
+
+            ${
+              wwMode === 'werewords'
+                ? `
+              <label class="field-label">تعداد گرگینه‌ها</label>
+              <div class="seg-group" style="margin-bottom: 14px;">
+                ${[
+                  { val: 'auto', label: `خودکار (${toFarsiDigits(wwAutoWolves)})` },
+                  { val: 1, label: '۱' },
+                  { val: 2, label: '۲' },
+                  { val: 3, label: '۳' },
+                  { val: 4, label: '۴' },
+                ]
+                  .map(
+                    (opt) => `
+                  <button class="seg-btn ${String(wwWerewolves) === String(opt.val) ? 'active' : ''}" data-ww-wolves="${opt.val}" ${!isHost ? 'disabled' : ''}>
+                    ${opt.label}
+                  </button>`
+                  )
+                  .join('')}
+              </div>
+
+              <label class="field-label">تعداد مرلین</label>
+              <div class="seg-group" style="margin-bottom: 14px;">
+                ${[
+                  { val: 0, label: '۰ (بدون مرلین)' },
+                  { val: 1, label: '۱ مرلین' },
+                  { val: 2, label: '۲ مرلین' },
+                ]
+                  .map(
+                    (opt) => `
+                  <button class="seg-btn ${wwMerlins === opt.val ? 'active' : ''}" data-ww-merlins="${opt.val}" ${!isHost ? 'disabled' : ''}>
+                    ${opt.label}
+                  </button>`
+                  )
+                  .join('')}
+              </div>
+            `
+                : ''
+            }
+
+            <label class="field-label">زمان پرسش و پاسخ</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[3, 4, 5, 6]
+                .map(
+                  (m) => `
+                <button class="seg-btn ${wwQuestionMinutes === m ? 'active' : ''}" data-ww-minutes="${m}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(m)} دقیقه
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label">تعداد دورها (شهردار هر دور عوض می‌شه)</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[1, 2, 3, 5]
+                .map(
+                  (r) => `
+                <button class="seg-btn ${wwRounds === r ? 'active' : ''}" data-ww-rounds="${r}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(r)} دور
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label" for="select-ww-category">دسته‌بندی کلمات فارسی</label>
+            <select id="select-ww-category" class="input" ${!isHost ? 'disabled' : ''}>
+              ${wwCategoryOptions
+                .map(
+                  (opt) => `
+                <option value="${opt.id}" ${wwCategory === opt.id ? 'selected' : ''}>
+                  ${escapeHtml(opt.name)}
+                </option>`
+                )
+                .join('')}
+            </select>
+          </section>
+        `
             : `
           <section class="card">
             <div class="card-title">
@@ -2181,7 +2394,7 @@
         ${
           isHost
             ? `<button id="btn-start-game" class="btn btn-green" style="min-height: 58px; font-size: 1.15rem;">
-                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : '🚀 شروع بازی!'}
+                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی کلمه مخفی!' : '🚀 شروع بازی!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
                 ⏳ منتظر شروع بازی توسط میزبان...
@@ -2336,6 +2549,51 @@
       if (chkPgTwists) {
         chkPgTwists.addEventListener('change', (e) => {
           sendWS({ type: 'update_settings', settings: { pgTwists: e.target.checked } });
+        });
+      }
+      // Werewords x Insider Lobby Settings
+      document.querySelectorAll('[data-ww-mode]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({ type: 'update_settings', settings: { wwMode: btn.dataset.wwMode } })
+        );
+      });
+      document.querySelectorAll('[data-ww-wolves]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const raw = btn.dataset.wwWolves;
+          sendWS({
+            type: 'update_settings',
+            settings: { wwWerewolves: raw === 'auto' ? 'auto' : Number(raw) },
+          });
+        });
+      });
+      document.querySelectorAll('[data-ww-merlins]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { wwMerlins: Number(btn.dataset.wwMerlins) },
+          })
+        );
+      });
+      document.querySelectorAll('[data-ww-minutes]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { wwQuestionMinutes: Number(btn.dataset.wwMinutes) },
+          })
+        );
+      });
+      document.querySelectorAll('[data-ww-rounds]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { wwRounds: Number(btn.dataset.wwRounds) },
+          })
+        );
+      });
+      const selectWwCat = document.getElementById('select-ww-category');
+      if (selectWwCat) {
+        selectWwCat.addEventListener('change', (e) => {
+          sendWS({ type: 'update_settings', settings: { wwCategory: e.target.value } });
         });
       }
       document.getElementById('btn-start-game').addEventListener('click', () => {

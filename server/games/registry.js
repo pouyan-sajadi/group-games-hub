@@ -1,6 +1,7 @@
 const { HeadsUpGame } = require('./headsup');
 const { StopClockGame } = require('./stop-clock');
 const { PublicGoodsGame } = require('./public-goods');
+const { WerewordsGame } = require('./werewords');
 
 /**
  * Central catalog of all games in the Group Games Hub.
@@ -52,13 +53,13 @@ const GAME_REGISTRY = [
     nameFa: 'کلمه مخفی / گرگینه',
     nameEn: 'Werewords × Insider',
     emoji: '🐺',
-    mode: 'social-deduction',
+    mode: 'ffa',
     minPlayers: 4,
-    maxPlayers: 12,
-    status: 'planned',
+    maxPlayers: 16,
+    status: 'live',
     supportsMidGameJoin: false,
-    descriptionFa: 'با سوال‌های بله/خیر کلمه مخفی رو پیدا کن، ولی حواست باشه نفوذی یا گرگینه بینتونه!',
-    create: null,
+    descriptionFa: 'سوال بله و نه بپرس تا کلمه رو پیدا کنی — ولی مراقب گرگینه‌ها و مرلین باش!',
+    create: (room, broadcastFn, hooks) => new WerewordsGame(room, broadcastFn, hooks),
   },
   {
     id: 'fakin-it',

@@ -46,6 +46,13 @@ class Room {
       pgRevealMode: 'anonymous', // 'anonymous' | 'stingiest' | 'full'
       pgGoldenBalls: true,
       pgTwists: true,
+      // Werewords x Insider settings
+      wwMode: 'werewords', // 'werewords' | 'insider'
+      wwWerewolves: 'auto', // 'auto' | 1 | 2 | 3 | 4
+      wwMerlins: 1, // 0 | 1 | 2
+      wwQuestionMinutes: 4, // 3 | 4 | 5 | 6
+      wwRounds: 3, // 1 | 2 | 3 | 5
+      wwCategory: 'mix', // 'mix' | categoryId
     };
 
     this.players.set(hostPlayer.id, hostPlayer);
@@ -442,6 +449,31 @@ class Room {
     }
     if (typeof patch.pgTwists === 'boolean') {
       this.settings.pgTwists = patch.pgTwists;
+    }
+    // Werewords x Insider settings
+    if (patch.wwMode === 'werewords' || patch.wwMode === 'insider') {
+      this.settings.wwMode = patch.wwMode;
+    }
+    if (patch.wwWerewolves === 'auto') {
+      this.settings.wwWerewolves = 'auto';
+    } else if (typeof patch.wwWerewolves === 'number' || typeof patch.wwWerewolves === 'string') {
+      const w = Number(patch.wwWerewolves);
+      if ([1, 2, 3, 4].includes(w)) this.settings.wwWerewolves = w;
+    }
+    if (typeof patch.wwMerlins === 'number' || typeof patch.wwMerlins === 'string') {
+      const m = Number(patch.wwMerlins);
+      if ([0, 1, 2].includes(m)) this.settings.wwMerlins = m;
+    }
+    if (typeof patch.wwQuestionMinutes === 'number' || typeof patch.wwQuestionMinutes === 'string') {
+      const qm = Number(patch.wwQuestionMinutes);
+      if ([3, 4, 5, 6].includes(qm)) this.settings.wwQuestionMinutes = qm;
+    }
+    if (typeof patch.wwRounds === 'number' || typeof patch.wwRounds === 'string') {
+      const r = Number(patch.wwRounds);
+      if ([1, 2, 3, 5].includes(r)) this.settings.wwRounds = r;
+    }
+    if (typeof patch.wwCategory === 'string' && patch.wwCategory.length > 0 && patch.wwCategory.length <= 32) {
+      this.settings.wwCategory = patch.wwCategory;
     }
 
     this.touch();

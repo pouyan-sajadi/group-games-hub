@@ -339,6 +339,84 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
           }
         }
         break;
+      // --- Werewords x Insider (کلمه مخفی / گرگینه) actions ---
+      case 'ww_pick_word':
+        if (typeof currentRoom.game.pickWord === 'function') {
+          const res = currentRoom.game.pickWord(currentPlayerId, msg.wordIndex);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_reroll_words':
+        if (typeof currentRoom.game.rerollWords === 'function') {
+          const res = currentRoom.game.rerollWords(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_ready':
+        if (typeof currentRoom.game.markReady === 'function') {
+          const res = currentRoom.game.markReady(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_start_questioning':
+        if (typeof currentRoom.game.forceStartQuestioning === 'function') {
+          const res = currentRoom.game.forceStartQuestioning(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_mayor_token':
+        if (typeof currentRoom.game.mayorToken === 'function') {
+          const res = currentRoom.game.mayorToken(currentPlayerId, msg.token);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_end_questioning':
+        if (typeof currentRoom.game.endQuestioningTimeout === 'function') {
+          const res = currentRoom.game.endQuestioningTimeout(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_vote_preview':
+        if (typeof currentRoom.game.previewVote === 'function') {
+          currentRoom.game.previewVote(currentPlayerId, msg.targetId);
+        }
+        break;
+      case 'ww_vote':
+        if (typeof currentRoom.game.submitVote === 'function') {
+          const res = currentRoom.game.submitVote(currentPlayerId, msg.targetId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_close_vote':
+        if (typeof currentRoom.game.forceCloseVote === 'function') {
+          const res = currentRoom.game.forceCloseVote(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_next_round':
+        if (typeof currentRoom.game.nextRound === 'function') {
+          const res = currentRoom.game.nextRound(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
       default:
         break;
     }

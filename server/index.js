@@ -365,45 +365,40 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
         }
         break;
       case 'ww_start_questioning':
-        if (typeof currentRoom.game.forceStartQuestioning === 'function') {
-          const res = currentRoom.game.forceStartQuestioning(currentPlayerId);
-          if (res && res.error) {
-            wsClient.sendJSON({ type: 'error', message: res.error });
-          }
-        }
-        break;
-      case 'ww_mayor_token':
-        if (typeof currentRoom.game.mayorToken === 'function') {
-          const res = currentRoom.game.mayorToken(currentPlayerId, msg.token);
+        if (typeof currentRoom.game.startQuestioning === 'function') {
+          const res = currentRoom.game.startQuestioning(currentPlayerId);
           if (res && res.error) {
             wsClient.sendJSON({ type: 'error', message: res.error });
           }
         }
         break;
       case 'ww_end_questioning':
-        if (typeof currentRoom.game.endQuestioningTimeout === 'function') {
-          const res = currentRoom.game.endQuestioningTimeout(currentPlayerId);
+        if (typeof currentRoom.game.endQuestioning === 'function') {
+          const res = currentRoom.game.endQuestioning(currentPlayerId);
           if (res && res.error) {
             wsClient.sendJSON({ type: 'error', message: res.error });
           }
         }
         break;
-      case 'ww_vote_preview':
-        if (typeof currentRoom.game.previewVote === 'function') {
-          currentRoom.game.previewVote(currentPlayerId, msg.targetId);
-        }
-        break;
-      case 'ww_vote':
-        if (typeof currentRoom.game.submitVote === 'function') {
-          const res = currentRoom.game.submitVote(currentPlayerId, msg.targetId);
+      case 'ww_confirm_word':
+        if (typeof currentRoom.game.confirmWord === 'function') {
+          const res = currentRoom.game.confirmWord(currentPlayerId, msg.guessed);
           if (res && res.error) {
             wsClient.sendJSON({ type: 'error', message: res.error });
           }
         }
         break;
-      case 'ww_close_vote':
-        if (typeof currentRoom.game.forceCloseVote === 'function') {
-          const res = currentRoom.game.forceCloseVote(currentPlayerId);
+      case 'ww_end_hunt':
+        if (typeof currentRoom.game.endHunt === 'function') {
+          const res = currentRoom.game.endHunt(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_confirm_hunt':
+        if (typeof currentRoom.game.confirmHunt === 'function') {
+          const res = currentRoom.game.confirmHunt(currentPlayerId, msg.guessedRight);
           if (res && res.error) {
             wsClient.sendJSON({ type: 'error', message: res.error });
           }

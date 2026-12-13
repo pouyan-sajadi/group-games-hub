@@ -5,7 +5,7 @@
       teamLabel: 'تیم خوب',
       emoji: '👑',
       theme: 'mayor',
-      goal: 'فقط با دکمه‌های بله/نه جواب بده تا جمع کلمه رو پیدا کنه و به شهروندها کمک کن!',
+      goal: 'به سوالای جمع حضوری بله و نه بگو و تایمر و نتیجه رو روی گوشی کنترل کن!',
     },
     merlin: {
       title: 'مرلین',
@@ -30,54 +30,36 @@
     },
   };
 
-  const TOKEN_META = {
-    yes: { emoji: '✅', label: 'بله!', cls: 'yes' },
-    no: { emoji: '❌', label: 'نه!', cls: 'no' },
-    maybe: { emoji: '🤔', label: 'شاید / نمیدونم', cls: 'maybe' },
-    close: { emoji: '🔥', label: 'خیلی نزدیک!', cls: 'close' },
-  };
-
   const ww = {
     timerInterval: null,
     lastUrgentSecond: null,
-    lastTokenId: 0,
     isPeeking: false,
     mayorWordHidden: false,
-    confirmGuessedUntil: 0,
-    confirmGuessedTimer: null,
-    selectedVoteTargetId: null,
     activePhaseKey: null,
   };
 
   function playWwSound(ctx, kind) {
     if (!ctx || typeof ctx.playTone !== 'function') return;
     const play = ctx.playTone;
-    if (kind === 'yes') {
-      play(620, 0.08, 'sine', 0.18, 0);
-      play(840, 0.12, 'sine', 0.18, 0.06);
-      if (navigator.vibrate) navigator.vibrate(25);
-    } else if (kind === 'no') {
-      play(260, 0.09, 'triangle', 0.16, 0);
-      play(200, 0.12, 'triangle', 0.16, 0.07);
-      if (navigator.vibrate) navigator.vibrate(20);
-    } else if (kind === 'maybe') {
-      play(440, 0.1, 'sine', 0.14, 0);
-      play(480, 0.08, 'sine', 0.12, 0.08);
-    } else if (kind === 'close') {
-      play(587.33, 0.09, 'triangle', 0.2, 0);
-      play(783.99, 0.11, 'triangle', 0.22, 0.07);
-      play(1046.5, 0.16, 'sine', 0.22, 0.15);
-      if (navigator.vibrate) navigator.vibrate([35, 25, 45]);
+    if (kind === 'tap') {
+      play(580, 0.08, 'triangle', 0.16, 0);
+      play(760, 0.1, 'sine', 0.16, 0.06);
+      if (navigator.vibrate) navigator.vibrate(28);
+    } else if (kind === 'timer_start') {
+      play(523.25, 0.09, 'triangle', 0.18, 0);
+      play(783.99, 0.16, 'sine', 0.2, 0.08);
+      if (navigator.vibrate) navigator.vibrate(35);
+    } else if (kind === 'timer_end') {
+      play(440, 0.14, 'sawtooth', 0.17, 0);
+      play(330, 0.18, 'sawtooth', 0.17, 0.14);
+      play(260, 0.26, 'sawtooth', 0.18, 0.3);
+      if (navigator.vibrate) navigator.vibrate([80, 45, 110]);
     } else if (kind === 'guessed') {
       play(523.25, 0.11, 'triangle', 0.22, 0);
       play(659.25, 0.11, 'triangle', 0.22, 0.09);
       play(783.99, 0.13, 'triangle', 0.24, 0.18);
       play(1046.5, 0.3, 'sine', 0.26, 0.28);
       if (navigator.vibrate) navigator.vibrate([50, 35, 80]);
-    } else if (kind === 'vote_lock') {
-      play(580, 0.08, 'triangle', 0.16, 0);
-      play(760, 0.1, 'sine', 0.16, 0.06);
-      if (navigator.vibrate) navigator.vibrate(30);
     } else if (kind === 'tick') {
       play(760, 0.05, 'sine', 0.1, 0);
     } else if (kind === 'reveal_good') {
@@ -91,11 +73,6 @@
       play(311.13, 0.16, 'sawtooth', 0.17, 0.14);
       play(220, 0.34, 'sawtooth', 0.19, 0.3);
       if (navigator.vibrate) navigator.vibrate([100, 50, 120]);
-    } else if (kind === 'reveal_all_lose') {
-      play(300, 0.16, 'sawtooth', 0.16, 0);
-      play(220, 0.2, 'sawtooth', 0.17, 0.16);
-      play(160, 0.32, 'sawtooth', 0.18, 0.34);
-      if (navigator.vibrate) navigator.vibrate([120, 60, 140]);
     }
   }
 
@@ -103,14 +80,6 @@
     if (ww.timerInterval !== null) {
       clearInterval(ww.timerInterval);
       ww.timerInterval = null;
-    }
-  }
-
-  function clearConfirmGuessed() {
-    ww.confirmGuessedUntil = 0;
-    if (ww.confirmGuessedTimer) {
-      clearTimeout(ww.confirmGuessedTimer);
-      ww.confirmGuessedTimer = null;
     }
   }
 
@@ -133,12 +102,9 @@
 
   function cleanup() {
     stopTimerLoop();
-    clearConfirmGuessed();
     ww.isPeeking = false;
     ww.mayorWordHidden = false;
     ww.lastUrgentSecond = null;
-    ww.lastTokenId = 0;
-    ww.selectedVoteTargetId = null;
     ww.activePhaseKey = null;
   }
 
@@ -154,7 +120,11 @@
     return ROLE_META[role] || ROLE_META.villager;
   }
 
-  function onStateUpdate(prevPhase, nextState, ctx, msg) {
+  function isTimedPhase(phase) {
+    return phase === 'questioning' || phase === 'hunt_merlin' || phase === 'hunt_werewolf';
+  }
+
+  function onStateUpdate(prevPhase, nextState, ctx) {
     const g = nextState && nextState.game;
     if (!g || g.gameType !== 'werewords-insider') {
       cleanup();
@@ -166,37 +136,27 @@
       ww.activePhaseKey = phaseKey;
       ww.isPeeking = false;
       ww.lastUrgentSecond = null;
-      ww.selectedVoteTargetId = null;
-      clearConfirmGuessed();
       if (g.phase === 'mayor_pick' || g.phase === 'questioning') {
         ww.mayorWordHidden = false;
       }
-      if (g.phase !== 'questioning') {
-        ww.lastTokenId = 0;
-      }
     }
 
-    if (g.phase !== 'questioning' && !['vote_merlin', 'vote_werewolf'].includes(g.phase)) {
+    if (!isTimedPhase(g.phase)) {
       stopTimerLoop();
     }
 
-    // Play local SFX for Mayor token updates during questioning
-    if (g.phase === 'questioning' && msg && msg.lastToken && msg.lastToken.id > ww.lastTokenId) {
-      ww.lastTokenId = msg.lastToken.id;
-      playWwSound(ctx, msg.lastToken.token);
-    }
-
-    // Phase-transition local SFX
+    // Local-only phase transition SFX
     if (prevPhase !== g.phase) {
-      if (prevPhase === 'questioning' && g.phase === 'vote_merlin') {
+      if (g.phase === 'questioning') {
+        playWwSound(ctx, 'timer_start');
+      } else if (g.phase === 'mayor_confirm_word' || g.phase === 'mayor_confirm_hunt') {
+        playWwSound(ctx, 'timer_end');
+      } else if (g.phase === 'hunt_merlin') {
         playWwSound(ctx, 'guessed');
-      } else if (prevPhase === 'questioning' && g.phase === 'vote_werewolf') {
-        playWwSound(ctx, 'reveal_all_lose');
+      } else if (g.phase === 'hunt_werewolf') {
+        playWwSound(ctx, 'timer_start');
       } else if (g.phase === 'round_reveal' && g.lastRoundResult) {
-        const tone = g.lastRoundResult.bannerTone;
-        if (tone === 'good') playWwSound(ctx, 'reveal_good');
-        else if (tone === 'evil') playWwSound(ctx, 'reveal_evil');
-        else playWwSound(ctx, 'reveal_all_lose');
+        playWwSound(ctx, g.lastRoundResult.bannerTone === 'good' ? 'reveal_good' : 'reveal_evil');
       } else if (g.phase === 'game_over') {
         playWwSound(ctx, 'reveal_good');
       }
@@ -216,10 +176,18 @@
       }
       const nowServer = Date.now() + (ctx.state.serverOffsetMs || 0);
       const remSec = Math.max(0, Math.ceil((cur.phaseEndsAt - nowServer) / 1000));
-      const el = document.getElementById('ww-live-timer');
-      if (el) {
-        el.textContent = `⏱ ${formatMMSS(remSec, ctx.toFarsiDigits)}`;
-        el.classList.toggle('urgent', remSec <= urgentThresholdSec);
+      const formatted = formatMMSS(remSec, ctx.toFarsiDigits);
+      const isUrgent = remSec <= urgentThresholdSec;
+
+      const pillEl = document.getElementById('ww-live-timer');
+      if (pillEl) {
+        pillEl.textContent = `⏱ ${formatted}`;
+        pillEl.classList.toggle('urgent', isUrgent);
+      }
+      const bigEl = document.getElementById('ww-big-timer');
+      if (bigEl) {
+        bigEl.textContent = formatted;
+        bigEl.classList.toggle('urgent', isUrgent);
       }
       if (remSec > 0 && remSec <= 5 && ww.lastUrgentSecond !== remSec) {
         ww.lastUrgentSecond = remSec;
@@ -365,7 +333,7 @@
     `;
   }
 
-  // --- Phase 1: Mayor Pick ---
+  // --- Phase 1: Mayor Pick (5 words from 5 distinct categories + 1 refresh) ---
   function renderMayorPick(container, ctx) {
     const { state, escapeHtml } = ctx;
     const g = state.game;
@@ -419,8 +387,8 @@
             >
               ${
                 g.rerollsRemaining > 0
-                  ? '🎲 تعویض ۵ کلمه (۱ بار فرصت تغییر)'
-                  : '🎲 فرصت تعویض کلمات استفاده شد'
+                  ? '🎲 ۵ کلمه جدید (۱ بار فرصت تغییر)'
+                  : '🎲 فرصت تغییر کلمات استفاده شد'
               }
             </button>
           </section>
@@ -457,7 +425,7 @@
     document.querySelectorAll('[data-ww-pick]').forEach((btn) => {
       btn.addEventListener('click', () => {
         ctx.ensureAudio();
-        playWwSound(ctx, 'vote_lock');
+        playWwSound(ctx, 'tap');
         ctx.sendWS({ type: 'ww_pick_word', wordIndex: Number(btn.dataset.wwPick) });
       });
     });
@@ -476,12 +444,15 @@
     }
   }
 
-  // --- Phase 2: Role Reveal ---
+  // --- Phase 2: Role Reveal (Explicit Mayor/Host Start — NEVER auto-starts!) ---
   function renderRoleReveal(container, ctx) {
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const isHost = state.you === state.room.hostId;
+    const isMayor = Boolean(g.viewerIsMayor);
+    const canStartClock = isMayor || isHost;
     const participants = g.participants || [];
+    const allReady = g.totalParticipants > 0 && g.readyCount >= g.totalParticipants;
 
     container.innerHTML = `
       <main class="screen">
@@ -502,22 +473,50 @@
             ? g.viewerReady
               ? `
             <div class="card ww-ready-wait">
-              ✅ نقشت رو دیدی! منتظر بقیه بازیکنان (${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} آماده)
+              ✅ نقشت رو دیدی! (${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر نقششون رو دیدن)
             </div>
           `
               : `
-            <button id="btn-ww-ready" type="button" class="btn btn-green" style="min-height: 58px; font-size: 1.1rem;">
-              ✅ نقشم رو دیدم — آماده‌ام!
+            <button id="btn-ww-ready" type="button" class="btn btn-secondary" style="min-height: 54px; font-size: 1.05rem;">
+              ✅ نقشم رو دیدم
             </button>
           `
             : ''
         }
 
+        ${
+          canStartClock
+            ? `
+          <section class="card ww-start-clock-card ${allReady ? 'all-ready' : ''}">
+            <div class="ww-start-clock-meta">
+              ${
+                allReady
+                  ? '🎉 همه نقششون رو دیدن! هر وقت چشم‌ها بالا بود تایمر رو شروع کن:'
+                  : `👀 ${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر نقششون رو دیدن`
+              }
+            </div>
+            <button
+              id="btn-ww-start-questioning"
+              type="button"
+              class="btn ${allReady ? 'btn-green' : 'btn-primary'}"
+              style="min-height: 58px; font-size: 1.1rem;"
+            >
+              ▶️ شروع تایمر سوال و جواب
+            </button>
+          </section>
+        `
+            : `
+          <div class="card" style="text-align: center; font-weight: 700; color: #fde047;">
+            ⏳ منتظر شهردار (<span dir="ltr">@${escapeHtml(g.mayorUsername)}</span>) برای شروع تایمر سوال و جواب...
+          </div>
+        `
+        }
+
         <section class="card">
           <div class="card-title">
-            <span>👥 وضعیت آمادگی جمع</span>
+            <span>👥 وضعیت دیدن نقش‌ها</span>
             <span style="font-size: 0.82rem; color: var(--text-muted);">
-              ${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)}
+              ${toFarsiDigits(g.readyCount)} از ${toFarsiDigits(g.totalParticipants)} نفر
             </span>
           </div>
           <div class="sc-player-list">
@@ -533,7 +532,7 @@
                       </span>
                     </div>
                     <span class="sc-ready-pill ${p.ready ? 'yes' : 'no'}">
-                      ${p.ready ? '✅ آماده' : '👀 در حال دیدن نقش'}
+                      ${p.ready ? '✅ نقشش رو دید' : '👀 در حال دیدن نقش'}
                     </span>
                   </div>
                 `;
@@ -546,11 +545,8 @@
           isHost
             ? `
           <div class="row">
-            <button id="btn-ww-force-questioning" class="btn btn-primary btn-sm grow" style="min-height: 44px;">
-              ⚡ شروع پرسش و پاسخ
-            </button>
-            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="min-height: 44px;">
-              لابی
+            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="width: 100%; min-height: 44px;">
+              برگشت به لابی
             </button>
           </div>
         `
@@ -566,16 +562,17 @@
     if (readyBtn) {
       readyBtn.addEventListener('click', () => {
         ctx.ensureAudio();
-        playWwSound(ctx, 'vote_lock');
+        playWwSound(ctx, 'tap');
         readyBtn.disabled = true;
         ctx.sendWS({ type: 'ww_ready' });
       });
     }
 
-    const forceBtn = document.getElementById('btn-ww-force-questioning');
-    if (forceBtn) {
-      forceBtn.addEventListener('click', () => {
+    const startBtn = document.getElementById('btn-ww-start-questioning');
+    if (startBtn) {
+      startBtn.addEventListener('click', () => {
         ctx.ensureAudio();
+        startBtn.disabled = true;
         ctx.sendWS({ type: 'ww_start_questioning' });
       });
     }
@@ -586,38 +583,39 @@
     }
   }
 
-  // --- Phase 3: Questioning ---
+  // --- Phase 3: In-Person Questioning (Pure Synced Timer + Mayor Hideable Word + Hold-to-Peek) ---
   function renderQuestioning(container, ctx) {
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
     const isHost = state.you === state.room.hostId;
     const isMayor = Boolean(g.viewerIsMayor);
-    const counts = g.tokenCounts || { yes: 0, no: 0, maybe: 0, close: 0 };
-    const tokens = Array.isArray(g.tokens) ? g.tokens : [];
-    const latest = tokens.length > 0 ? tokens[tokens.length - 1] : null;
-    const latestMeta = latest ? TOKEN_META[latest.token] : null;
-    const recentEight = tokens.slice(-8).reverse();
-    const isConfirmingGuessed = Date.now() < ww.confirmGuessedUntil;
+    const canStopClock = isMayor || isHost;
+    const nowServer = Date.now() + (state.serverOffsetMs || 0);
+    const remSec = g.phaseEndsAt ? Math.max(0, Math.ceil((g.phaseEndsAt - nowServer) / 1000)) : 0;
 
     container.innerHTML = `
       <main class="screen">
         ${renderTopBar(g, ctx, { showTimer: true, urgentThreshold: 30 })}
         ${ctx.renderLateJoinOverlays()}
 
+        <div class="ww-phase-header">
+          <div class="ww-phase-title">💬 وقت سوال و جواب حضوریه!</div>
+          <div class="ww-phase-sub">
+            ${
+              isMayor
+                ? 'به سوالای جمع حضوری با بله و نه جواب بده؛ هر وقت کلمه پیدا شد دکمه پایان زمان رو بزن!'
+                : `با سوال‌های بله/نه از <strong dir="ltr" style="color:#fde047;">@${escapeHtml(g.mayorUsername)}</strong> کلمه مخفی رو پیدا کنین!`
+            }
+          </div>
+        </div>
+
         ${
           isMayor
             ? `
-          <div class="ww-phase-header">
-            <div class="ww-phase-title">👑 پنل پاسخ‌گویی شهردار</div>
-            <div class="ww-phase-sub">
-              به سوالای جمع فقط با این دکمه‌ها جواب بده؛ به محض اینکه کسی دقیق خود کلمه رو گفت، دکمه سبز رو بزن!
-            </div>
-          </div>
-
           <section class="card ww-mayor-word-card">
             <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
               <span style="font-size: 0.82rem; color: #fde68a; font-weight: 700;">
-                ${escapeHtml(g.secretWord?.categoryEmoji || '🔑')} کلمه مخفی این دور
+                ${escapeHtml(g.secretWord?.categoryEmoji || '🔑')} کلمه مخفی این دور (${escapeHtml(g.secretWord?.categoryName || '')})
               </span>
               <button id="btn-ww-toggle-word" type="button" class="btn btn-secondary btn-sm" style="min-height: 32px; padding: 4px 10px;">
                 ${ww.mayorWordHidden ? '👁️ نمایش کلمه' : '🙈 مخفی کن'}
@@ -627,127 +625,42 @@
               ${ww.mayorWordHidden ? '••••••••' : escapeHtml(g.secretWord?.word || '')}
             </div>
           </section>
+        `
+            : ''
+        }
 
-          <section class="card">
-            <div class="ww-mayor-grid">
-              <button type="button" class="ww-token-btn yes" data-ww-token="yes">
-                <span class="ww-token-emoji">✅</span>
-                <span class="ww-token-text">بله</span>
-              </button>
-              <button type="button" class="ww-token-btn no" data-ww-token="no">
-                <span class="ww-token-emoji">❌</span>
-                <span class="ww-token-text">نه</span>
-              </button>
-              <button type="button" class="ww-token-btn maybe" data-ww-token="maybe">
-                <span class="ww-token-emoji">🤔</span>
-                <span class="ww-token-text">شاید / نمیدونم</span>
-              </button>
-              <button type="button" class="ww-token-btn close" data-ww-token="close">
-                <span class="ww-token-emoji">🔥</span>
-                <span class="ww-token-text">خیلی نزدیک!</span>
-              </button>
-            </div>
-
-            <div style="height: 12px;"></div>
-            <button
-              id="btn-ww-guessed"
-              type="button"
-              class="btn ${isConfirmingGuessed ? 'btn-accent' : 'btn-green'} ww-guessed-btn"
-            >
-              ${
-                isConfirmingGuessed
-                  ? '✅ مطمئنی دقیق کلمه رو گفتن؟ دوباره بزن!'
-                  : '🎉 کلمه رو حدس زدن!'
-              }
-            </button>
-          </section>
-
-          <div class="ww-totals-strip">
-            <span>✅ ${toFarsiDigits(counts.yes)} بله</span>
-            <span>❌ ${toFarsiDigits(counts.no)} نه</span>
-            <span>🤔 ${toFarsiDigits(counts.maybe)} شاید</span>
-            <span>🔥 ${toFarsiDigits(counts.close)} نزدیک</span>
+        <section class="card ww-big-clock-card">
+          <div class="ww-big-clock-label">⏱ زمان باقی‌مانده برای پیدا کردن کلمه</div>
+          <div id="ww-big-timer" class="ww-big-clock-num ${remSec <= 30 ? 'urgent' : ''}">
+            ${formatMMSS(remSec, toFarsiDigits)}
           </div>
+          <div class="ww-big-clock-sub">
+            👑 شهردار: <strong dir="ltr" style="color:#fde68a;">@${escapeHtml(g.mayorUsername)}</strong>
+          </div>
+        </section>
 
+        ${
+          canStopClock
+            ? `
+          <button id="btn-ww-end-questioning" type="button" class="btn btn-green" style="min-height: 58px; font-size: 1.08rem;">
+            ⏹️ پایان زمان (بزنیم بریم نتیجه)
+          </button>
+        `
+            : ''
+        }
+
+        ${!isMayor ? renderHoldToPeekCard(g, ctx, { compact: true }) : ''}
+
+        ${
+          isHost
+            ? `
           <div class="row">
-            <button id="btn-ww-end-timeout" type="button" class="btn btn-secondary btn-sm grow" style="min-height: 44px;">
-              ⏱️ پایان زمان / نتونستن حدس بزنن
+            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="width: 100%; min-height: 44px;">
+              برگشت به لابی
             </button>
-            ${
-              isHost
-                ? '<button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="min-height: 44px;">لابی</button>'
-                : ''
-            }
           </div>
         `
-            : `
-          <div class="ww-phase-header">
-            <div class="ww-phase-title">💬 وقت سوال پرسیدنه!</div>
-            <div class="ww-phase-sub">
-              سوالای بله/نه از <strong dir="ltr" style="color:#fde047;">@${escapeHtml(g.mayorUsername)}</strong> بپرسین تا قبل از تموم شدن وقت کلمه پیدا شه!
-            </div>
-          </div>
-
-          <section class="card ww-live-stream-card">
-            <div class="ww-latest-label">آخرین پاسخ شهردار</div>
-            ${
-              latestMeta
-                ? `
-              <div class="ww-latest-badge ${latestMeta.cls}" data-token-id="${latest.id}">
-                <span>${latestMeta.emoji}</span>
-                <span>${latestMeta.label}</span>
-              </div>
-            `
-                : `
-              <div class="ww-latest-badge empty">
-                <span>🎤</span>
-                <span>منتظر اولین سوال و جواب شهردار...</span>
-              </div>
-            `
-            }
-
-            <div class="ww-totals-strip" style="margin-top: 12px;">
-              <span>✅ ${toFarsiDigits(counts.yes)} بله</span>
-              <span>❌ ${toFarsiDigits(counts.no)} نه</span>
-              <span>🤔 ${toFarsiDigits(counts.maybe)} شاید</span>
-              <span>🔥 ${toFarsiDigits(counts.close)} نزدیک</span>
-            </div>
-
-            ${
-              recentEight.length > 0
-                ? `
-              <div class="ww-token-trail">
-                ${recentEight
-                  .map((t) => {
-                    const tm = TOKEN_META[t.token];
-                    return tm
-                      ? `<span class="ww-trail-chip ${tm.cls}">${tm.emoji} ${tm.label}</span>`
-                      : '';
-                  })
-                  .join('')}
-              </div>
-            `
-                : ''
-            }
-          </section>
-
-          ${renderHoldToPeekCard(g, ctx, { compact: true })}
-
-          ${
-            isHost
-              ? `
-            <div class="row">
-              <button id="btn-ww-end-timeout" type="button" class="btn btn-secondary btn-sm grow" style="min-height: 44px;">
-                ⏱️ پایان زمان (نتونستن)
-              </button>
-              <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="min-height: 44px;">
-                لابی
-              </button>
-            </div>
-          `
-              : ''
-          }
-        `
+            : ''
         }
       </main>
     `;
@@ -764,45 +677,11 @@
       });
     }
 
-    document.querySelectorAll('[data-ww-token]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    const endBtn = document.getElementById('btn-ww-end-questioning');
+    if (endBtn) {
+      endBtn.addEventListener('click', () => {
         ctx.ensureAudio();
-        clearConfirmGuessed();
-        ctx.sendWS({ type: 'ww_mayor_token', token: btn.dataset.wwToken });
-      });
-    });
-
-    const guessedBtn = document.getElementById('btn-ww-guessed');
-    if (guessedBtn) {
-      guessedBtn.addEventListener('click', () => {
-        ctx.ensureAudio();
-        if (Date.now() < ww.confirmGuessedUntil) {
-          clearConfirmGuessed();
-          guessedBtn.disabled = true;
-          ctx.sendWS({ type: 'ww_mayor_token', token: 'guessed' });
-        } else {
-          ww.confirmGuessedUntil = Date.now() + 3500;
-          guessedBtn.classList.remove('btn-green');
-          guessedBtn.classList.add('btn-accent');
-          guessedBtn.textContent = '✅ مطمئنی دقیق کلمه رو گفتن؟ دوباره بزن!';
-          if (ww.confirmGuessedTimer) clearTimeout(ww.confirmGuessedTimer);
-          ww.confirmGuessedTimer = setTimeout(() => {
-            ww.confirmGuessedUntil = 0;
-            const el = document.getElementById('btn-ww-guessed');
-            if (el) {
-              el.classList.remove('btn-accent');
-              el.classList.add('btn-green');
-              el.textContent = '🎉 کلمه رو حدس زدن!';
-            }
-          }, 3500);
-        }
-      });
-    }
-
-    const endTimeoutBtn = document.getElementById('btn-ww-end-timeout');
-    if (endTimeoutBtn) {
-      endTimeoutBtn.addEventListener('click', () => {
-        ctx.ensureAudio();
+        endBtn.disabled = true;
         ctx.sendWS({ type: 'ww_end_questioning' });
       });
     }
@@ -813,207 +692,63 @@
     }
   }
 
-  // --- Phase 4: Vote Phases (vote_merlin / vote_werewolf) ---
-  function renderVotePhase(container, ctx) {
-    const { state, toFarsiDigits, escapeHtml } = ctx;
+  // --- Phase 4: Mayor Confirm Word (2-button IRL result check) ---
+  function renderMayorConfirmWord(container, ctx) {
+    const { state, escapeHtml } = ctx;
     const g = state.game;
-    const vs = g.voteState || {
-      votePhase: g.phase,
-      viewerCanVote: false,
-      viewerVotedTargetId: null,
-      viewerPreviewTargetId: null,
-      candidates: [],
-      votedCount: 0,
-      totalVoters: 0,
-      wolfSelections: null,
-    };
     const isHost = state.you === state.room.hostId;
-    const isMerlinSnipe = g.phase === 'vote_merlin';
-
-    const lockedTargetId = vs.viewerVotedTargetId;
-    const activeSelection =
-      lockedTargetId || ww.selectedVoteTargetId || vs.viewerPreviewTargetId || null;
-
-    let phaseTitle = '';
-    let phaseSub = '';
-    let badgeText = '';
-    let voteBtnLabel = '🗳️ ثبت نهایی رای';
-
-    if (isMerlinSnipe) {
-      badgeText = '🎯 شکار مرلین';
-      phaseTitle = '🎉 کلمه پیدا شد! اما صبر کن...';
-      phaseSub =
-        'گرگینه‌ها ۴۵ ثانیه وقت دارن مرلین رو شکار کنن! اگه بیشترین رای گرگینه‌ها به مرلین برسه، گرگینه‌ها پیروزی رو می‌دزدن!';
-      voteBtnLabel = '🎯 ثبت نهایی شکار مرلین';
-    } else {
-      badgeText = '🐺 رای‌گیری گرگینه';
-      phaseTitle = '⏱️ وقت تموم شد و کلمه پیدا نشد!';
-      phaseSub =
-        'همه رای بدن کی گرگینه بود — اگه گرگینه بیشترین رای (حتی در تساوی) رو بیاره، شهروندها برنده می‌شن!';
-      voteBtnLabel = '🗳️ ثبت نهایی رای علیه گرگینه';
-    }
-
-    const wolfSelections = Array.isArray(vs.wolfSelections) ? vs.wolfSelections : null;
-    const participants = g.participants || [];
+    const canConfirm = Boolean(g.viewerCanConfirm);
 
     container.innerHTML = `
       <main class="screen">
-        ${renderTopBar(g, ctx, { showTimer: true, urgentThreshold: 15, badgeText })}
+        ${renderTopBar(g, ctx, { badgeText: '👑 تایید کلمه مخفی' })}
         ${ctx.renderLateJoinOverlays()}
 
-        <div class="ww-phase-header ${isMerlinSnipe ? 'danger' : ''}">
-          <div class="ww-phase-title">${phaseTitle}</div>
-          <div class="ww-phase-sub">${phaseSub}</div>
-        </div>
-
         ${
-          isMerlinSnipe && !vs.viewerCanVote
+          canConfirm
             ? `
-          <section class="card ww-wait-spotlight danger">
-            <div style="font-size: 2.8rem; margin-bottom: 6px;">🐺</div>
-            <div style="font-size: 1.18rem; font-weight: 900; color: #fecdd3;">
-              گرگینه‌ها دارن دنبال مرلین می‌گردن...
+          <div class="ww-phase-header">
+            <div class="ww-phase-title">⏱️ پایان پرسش و پاسخ</div>
+            <div class="ww-phase-sub">
+              آیا جمع کلمه مخفی («<strong style="color:#fde047;">${escapeHtml(g.secretWord?.word || '')}</strong>») رو درست حدس زدن؟
             </div>
-            <div style="font-size: 0.88rem; color: #cbd5e1; margin-top: 8px; line-height: 1.6;">
-              آروم باش و لبخند نزن تا لو نری! 😶<br/>
-              (${toFarsiDigits(vs.votedCount)} از ${toFarsiDigits(vs.totalVoters)} گرگینه رای داد)
+          </div>
+
+          <section class="card ww-confirm-card">
+            <div class="ww-confirm-word-pill">
+              ${escapeHtml(g.secretWord?.categoryEmoji || '🔑')} ${escapeHtml(g.secretWord?.word || '')}
             </div>
-          </section>
-        `
-            : vs.viewerCanVote
-            ? `
-          <section class="card">
-            <div class="card-title" style="margin-bottom: 10px;">
-              <span>${isMerlinSnipe ? '🐺 مرلین کی بود؟' : '🐺 گرگینه کی بود؟'}</span>
-              <span class="hub-pill-live">${toFarsiDigits(vs.votedCount)} از ${toFarsiDigits(vs.totalVoters)} رای</span>
-            </div>
-
-            ${
-              wolfSelections && wolfSelections.length > 1
-                ? `
-              <div class="ww-wolf-coord">
-                <div class="ww-wolf-coord-title">🐺 هماهنگی گرگینه‌ها (فقط گرگینه‌ها می‌بینن):</div>
-                <div class="ww-wolf-coord-list">
-                  ${wolfSelections
-                    .map(
-                      (ws) => `
-                    <span class="ww-wolf-chip ${ws.locked ? 'locked' : ''}">
-                      <span dir="ltr">@${escapeHtml(ws.wolfUsername)}</span> ⬅️
-                      ${
-                        ws.targetUsername
-                          ? `<strong dir="ltr">@${escapeHtml(ws.targetUsername)}</strong> ${ws.locked ? '🔒' : '👀'}`
-                          : 'در حال انتخاب...'
-                      }
-                    </span>
-                  `
-                    )
-                    .join('')}
-                </div>
-              </div>
-            `
-                : ''
-            }
-
-            ${
-              lockedTargetId
-                ? `
-              <div class="ww-vote-locked-box">
-                ✅ رایت ثبت شد! منتظر بقیه (${toFarsiDigits(vs.votedCount)} از ${toFarsiDigits(vs.totalVoters)})
-              </div>
-            `
-                : `
-              <div class="ww-vote-grid">
-                ${vs.candidates
-                  .map((c) => {
-                    const isSelected = activeSelection === c.id;
-                    return `
-                      <button
-                        type="button"
-                        class="ww-vote-card ${isSelected ? 'selected' : ''}"
-                        data-ww-candidate="${escapeHtml(c.id)}"
-                      >
-                        <span class="ww-vote-name" dir="ltr">@${escapeHtml(c.username)}</span>
-                        <span class="ww-vote-check">${isSelected ? '🎯 انتخاب شده' : 'انتخاب'}</span>
-                      </button>
-                    `;
-                  })
-                  .join('')}
-              </div>
-
-              <div class="ww-vote-note">
-                👑 <span dir="ltr">@${escapeHtml(g.mayorUsername)}</span> شهردار این دور بود و جزو گزینه‌های رای نیست.
-              </div>
-
-              <button
-                id="btn-ww-submit-vote"
-                type="button"
-                class="btn ${isMerlinSnipe ? 'btn-accent' : 'btn-primary'}"
-                style="min-height: 54px; font-size: 1.06rem; margin-top: 10px;"
-                ${!activeSelection ? 'disabled' : ''}
-              >
-                ${voteBtnLabel}
+            <div class="ww-confirm-actions">
+              <button id="btn-ww-word-yes" type="button" class="btn btn-green ww-confirm-btn">
+                ✅ بله، درست حدس زدن!
               </button>
-            `
-            }
+              <button id="btn-ww-word-no" type="button" class="btn btn-danger ww-confirm-btn">
+                ❌ نه، نتونستن حدس بزنن!
+              </button>
+            </div>
           </section>
         `
             : `
           <section class="card ww-wait-spotlight">
-            <div style="font-size: 2.2rem;">🍿</div>
-            <div style="font-weight: 800; color: #fde68a; margin-top: 6px;">شما تماشاگر این دور هستید</div>
-            <div style="font-size: 0.85rem; color: var(--text-muted); margin-top: 6px;">
-              ${toFarsiDigits(vs.votedCount)} از ${toFarsiDigits(vs.totalVoters)} رای ثبت شده
+            <div style="font-size: 2.6rem; margin-bottom: 6px;">👑</div>
+            <div style="font-size: 1.12rem; font-weight: 900;">
+              منتظر تایید شهردار (<span dir="ltr" style="color:#fde047;">@${escapeHtml(g.mayorUsername)}</span>)
+            </div>
+            <div style="font-size: 0.88rem; color: var(--text-muted); margin-top: 8px; line-height: 1.6;">
+              شهردار الان ثبت می‌کنه که آیا جمع کلمه مخفی رو درست حدس زد یا نه...
             </div>
           </section>
+
+          ${renderHoldToPeekCard(g, ctx, { compact: true })}
         `
         }
-
-        ${
-          !isMerlinSnipe
-            ? `
-          <section class="card">
-            <div class="card-title">
-              <span>👥 وضعیت رای‌گیری</span>
-              <span style="font-size: 0.8rem; color: var(--text-muted);">
-                ${toFarsiDigits(vs.votedCount)} از ${toFarsiDigits(vs.totalVoters)}
-              </span>
-            </div>
-            <div class="sc-player-list">
-              ${participants
-                .map((p) => {
-                  const isMe = p.id === state.you;
-                  return `
-                    <div class="sc-player-row ${p.hasVoted ? 'ready' : ''} ${p.connected ? '' : 'offline'}">
-                      <div class="player-name">
-                        <span class="dot ${p.connected ? '' : 'off'}"></span>
-                        <span>
-                          <span dir="ltr">@${escapeHtml(p.username)}</span>${isMe ? ' (شما)' : ''}${p.isMayor ? ' 👑' : ''}
-                        </span>
-                      </div>
-                      <span class="sc-ready-pill ${p.hasVoted ? 'yes' : 'no'}">
-                        ${p.hasVoted ? '🔒 رای داد' : '🤔 در حال تصمیم'}
-                      </span>
-                    </div>
-                  `;
-                })
-                .join('')}
-            </div>
-          </section>
-        `
-            : ''
-        }
-
-        ${!isMerlinSnipe && g.viewerIsParticipant ? renderHoldToPeekCard(g, ctx, { compact: true }) : ''}
 
         ${
           isHost
             ? `
           <div class="row">
-            <button id="btn-ww-close-vote" type="button" class="btn btn-secondary btn-sm grow" style="min-height: 44px;">
-              ⚡ بستن رای‌گیری و اعلام نتیجه
-            </button>
-            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="min-height: 44px;">
-              لابی
+            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="width: 100%; min-height: 44px;">
+              برگشت به لابی
             </button>
           </div>
         `
@@ -1023,46 +758,25 @@
     `;
 
     ctx.bindLateJoinHandlers();
-    if (!isMerlinSnipe && g.viewerIsParticipant) bindHoldToPeek();
-    startTimerLoop(ctx, 15);
+    if (!canConfirm) bindHoldToPeek();
 
-    document.querySelectorAll('[data-ww-candidate]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+    const yesBtn = document.getElementById('btn-ww-word-yes');
+    if (yesBtn) {
+      yesBtn.addEventListener('click', () => {
         ctx.ensureAudio();
-        const tid = btn.dataset.wwCandidate;
-        ww.selectedVoteTargetId = tid;
-        document.querySelectorAll('[data-ww-candidate]').forEach((el) => {
-          const sel = el.dataset.wwCandidate === tid;
-          el.classList.toggle('selected', sel);
-          const chk = el.querySelector('.ww-vote-check');
-          if (chk) chk.textContent = sel ? '🎯 انتخاب شده' : 'انتخاب';
-        });
-        const submitBtn = document.getElementById('btn-ww-submit-vote');
-        if (submitBtn) submitBtn.disabled = false;
-
-        if (isMerlinSnipe) {
-          ctx.sendWS({ type: 'ww_vote_preview', targetId: tid });
-        }
-      });
-    });
-
-    const submitVoteBtn = document.getElementById('btn-ww-submit-vote');
-    if (submitVoteBtn) {
-      submitVoteBtn.addEventListener('click', () => {
-        const target = ww.selectedVoteTargetId || vs.viewerPreviewTargetId;
-        if (!target) return;
-        ctx.ensureAudio();
-        playWwSound(ctx, 'vote_lock');
-        submitVoteBtn.disabled = true;
-        ctx.sendWS({ type: 'ww_vote', targetId: target });
+        playWwSound(ctx, 'tap');
+        yesBtn.disabled = true;
+        ctx.sendWS({ type: 'ww_confirm_word', guessed: true });
       });
     }
 
-    const closeVoteBtn = document.getElementById('btn-ww-close-vote');
-    if (closeVoteBtn) {
-      closeVoteBtn.addEventListener('click', () => {
+    const noBtn = document.getElementById('btn-ww-word-no');
+    if (noBtn) {
+      noBtn.addEventListener('click', () => {
         ctx.ensureAudio();
-        ctx.sendWS({ type: 'ww_close_vote' });
+        playWwSound(ctx, 'tap');
+        noBtn.disabled = true;
+        ctx.sendWS({ type: 'ww_confirm_word', guessed: false });
       });
     }
 
@@ -1072,7 +786,208 @@
     }
   }
 
-  // --- Phase 5: Round Reveal ---
+  // --- Phase 5: Timed In-Person Hunt (hunt_merlin 45s OR hunt_werewolf 90s) ---
+  function renderHuntPhase(container, ctx) {
+    const { state, toFarsiDigits, escapeHtml } = ctx;
+    const g = state.game;
+    const isHost = state.you === state.room.hostId;
+    const isMayor = Boolean(g.viewerIsMayor);
+    const canStopHunt = isMayor || isHost;
+    const isMerlinHunt = g.phase === 'hunt_merlin';
+    const nowServer = Date.now() + (state.serverOffsetMs || 0);
+    const remSec = g.phaseEndsAt ? Math.max(0, Math.ceil((g.phaseEndsAt - nowServer) / 1000)) : 0;
+
+    const badgeText = isMerlinHunt ? '🎯 شکار مرلین' : '🐺 شکار گرگینه';
+    const title = isMerlinHunt
+      ? '🎉 کلمه پیدا شد! نوبت شکار مرلینه!'
+      : '⏱️ کلمه پیدا نشد! نوبت شکار گرگینه‌ست!';
+    const subtitle = isMerlinHunt
+      ? 'گرگینه‌ها ۴۵ ثانیه وقت دارن در جمع مشورت کنن و بگن به نظرشون <strong>مرلین</strong> کی بود!'
+      : 'همه ۹۰ ثانیه وقت دارن در جمع مشورت کنن و به کسی که شک دارن <strong>گرگینه</strong> باشه اشاره کنن!';
+
+    container.innerHTML = `
+      <main class="screen">
+        ${renderTopBar(g, ctx, { showTimer: true, urgentThreshold: 15, badgeText })}
+        ${ctx.renderLateJoinOverlays()}
+
+        <div class="ww-phase-header ${isMerlinHunt ? 'danger' : ''}">
+          <div class="ww-phase-title">${title}</div>
+          <div class="ww-phase-sub">${subtitle}</div>
+        </div>
+
+        <section class="card ww-big-clock-card ${isMerlinHunt ? 'danger' : ''}">
+          <div class="ww-big-clock-label">
+            ${isMerlinHunt ? '🐺 زمان مشورت گرگینه‌ها برای شکار مرلین' : '🏡 زمان مشورت جمع برای پیدا کردن گرگینه'}
+          </div>
+          <div id="ww-big-timer" class="ww-big-clock-num ${remSec <= 15 ? 'urgent' : ''}">
+            ${formatMMSS(remSec, toFarsiDigits)}
+          </div>
+          <div class="ww-big-clock-sub">
+            ${
+              isMerlinHunt
+                ? 'آروم باش و لبخند نزن تا لو نری! 😶'
+                : 'بحث کنین و با انگشت به مشکوک‌ترین نفر اشاره کنین! 👇'
+            }
+          </div>
+        </section>
+
+        ${
+          canStopHunt
+            ? `
+          <button id="btn-ww-end-hunt" type="button" class="btn btn-accent" style="min-height: 58px; font-size: 1.06rem;">
+            ⏹️ نظرشون رو گفتن (ثبت نتیجه)
+          </button>
+        `
+            : ''
+        }
+
+        ${renderHoldToPeekCard(g, ctx, { compact: true })}
+
+        ${
+          isHost
+            ? `
+          <div class="row">
+            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="width: 100%; min-height: 44px;">
+              برگشت به لابی
+            </button>
+          </div>
+        `
+            : ''
+        }
+      </main>
+    `;
+
+    ctx.bindLateJoinHandlers();
+    bindHoldToPeek();
+    startTimerLoop(ctx, 15);
+
+    const endHuntBtn = document.getElementById('btn-ww-end-hunt');
+    if (endHuntBtn) {
+      endHuntBtn.addEventListener('click', () => {
+        ctx.ensureAudio();
+        endHuntBtn.disabled = true;
+        ctx.sendWS({ type: 'ww_end_hunt' });
+      });
+    }
+
+    const backBtn = document.getElementById('btn-ww-back-lobby');
+    if (backBtn) {
+      backBtn.addEventListener('click', () => ctx.sendWS({ type: 'back_to_lobby' }));
+    }
+  }
+
+  // --- Phase 6: Mayor Confirm Hunt (2-button IRL verification for scoring!) ---
+  function renderMayorConfirmHunt(container, ctx) {
+    const { state, escapeHtml } = ctx;
+    const g = state.game;
+    const isHost = state.you === state.room.hostId;
+    const canConfirm = Boolean(g.viewerCanConfirm);
+    const isMerlinHunt = g.huntType === 'merlin';
+    const targets = Array.isArray(g.mayorHuntTargets) ? g.mayorHuntTargets : [];
+
+    container.innerHTML = `
+      <main class="screen">
+        ${renderTopBar(g, ctx, {
+          badgeText: isMerlinHunt ? '👑 تایید شکار مرلین' : '👑 تایید شکار گرگینه',
+        })}
+        ${ctx.renderLateJoinOverlays()}
+
+        ${
+          canConfirm
+            ? `
+          <div class="ww-phase-header ${isMerlinHunt ? 'danger' : ''}">
+            <div class="ww-phase-title">
+              ${isMerlinHunt ? '🎯 آیا گرگینه‌ها مرلین رو درست حدس زدن؟' : '🐺 آیا جمع تونست گرگینه رو درست پیدا کنه؟'}
+            </div>
+            <div class="ww-phase-sub">
+              بر اساس نقش واقعی زیر که فقط تو می‌بینی، نتیجه این دور رو ثبت کن!
+            </div>
+          </div>
+
+          <section class="card ww-confirm-card">
+            <div class="ww-truth-box ${isMerlinHunt ? 'merlin' : 'werewolf'}">
+              <div class="ww-truth-label">
+                ${isMerlinHunt ? '🧙‍♂️ مرلین واقعی این دور:' : '🐺 گرگینه واقعی این دور:'}
+              </div>
+              <div class="ww-truth-names" dir="ltr">
+                ${targets.map((t) => `@${escapeHtml(t.username)}`).join(' ، ') || '—'}
+              </div>
+            </div>
+
+            <div class="ww-confirm-actions">
+              <button
+                id="btn-ww-hunt-yes"
+                type="button"
+                class="btn ${isMerlinHunt ? 'btn-danger' : 'btn-green'} ww-confirm-btn"
+              >
+                ${isMerlinHunt ? '🐺 بله، مرلین رو درست گفتن!' : '🎯 بله، گرگینه پیدا شد!'}
+              </button>
+              <button
+                id="btn-ww-hunt-no"
+                type="button"
+                class="btn ${isMerlinHunt ? 'btn-green' : 'btn-danger'} ww-confirm-btn"
+              >
+                ${isMerlinHunt ? '🛡️ نه، اشتباه حدس زدن!' : '🐺 نه، اشتباه حدس زدن!'}
+              </button>
+            </div>
+          </section>
+        `
+            : `
+          <section class="card ww-wait-spotlight">
+            <div style="font-size: 2.6rem; margin-bottom: 6px;">👑</div>
+            <div style="font-size: 1.12rem; font-weight: 900;">
+              منتظر ثبت نتیجه توسط شهردار (<span dir="ltr" style="color:#fde047;">@${escapeHtml(g.mayorUsername)}</span>)...
+            </div>
+            <div style="font-size: 0.88rem; color: var(--text-muted); margin-top: 8px; line-height: 1.6;">
+              تا چند ثانیه دیگه تمام نقش‌ها و امتیازات این دور افشا می‌شه! 🎭
+            </div>
+          </section>
+        `
+        }
+
+        ${
+          isHost
+            ? `
+          <div class="row">
+            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="width: 100%; min-height: 44px;">
+              برگشت به لابی
+            </button>
+          </div>
+        `
+            : ''
+        }
+      </main>
+    `;
+
+    ctx.bindLateJoinHandlers();
+
+    const yesBtn = document.getElementById('btn-ww-hunt-yes');
+    if (yesBtn) {
+      yesBtn.addEventListener('click', () => {
+        ctx.ensureAudio();
+        playWwSound(ctx, 'tap');
+        yesBtn.disabled = true;
+        ctx.sendWS({ type: 'ww_confirm_hunt', guessedRight: true });
+      });
+    }
+
+    const noBtn = document.getElementById('btn-ww-hunt-no');
+    if (noBtn) {
+      noBtn.addEventListener('click', () => {
+        ctx.ensureAudio();
+        playWwSound(ctx, 'tap');
+        noBtn.disabled = true;
+        ctx.sendWS({ type: 'ww_confirm_hunt', guessedRight: false });
+      });
+    }
+
+    const backBtn = document.getElementById('btn-ww-back-lobby');
+    if (backBtn) {
+      backBtn.addEventListener('click', () => ctx.sendWS({ type: 'back_to_lobby' }));
+    }
+  }
+
+  // --- Phase 7: Round Reveal ---
   function renderRoundReveal(container, ctx) {
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
@@ -1084,8 +999,6 @@
     if (!res) return;
 
     const cast = res.cast || [];
-    const voteRecords = res.voteRecords || [];
-    const voteTally = res.voteTally || [];
 
     container.innerHTML = `
       <main class="screen">
@@ -1134,41 +1047,6 @@
               .join('')}
           </div>
         </section>
-
-        ${
-          voteRecords.length > 0
-            ? `
-          <section class="card">
-            <div class="card-title">🗳️ نتیجه رای‌گیری</div>
-            <div class="ww-tally-chips">
-              ${voteTally
-                .map((t) => {
-                  const rm = getRoleMeta(t.role);
-                  return `
-                    <span class="ww-tally-chip ${t.isTop ? 'top' : ''}">
-                      ${rm.emoji} <span dir="ltr">@${escapeHtml(t.targetUsername)}</span>: <strong>${toFarsiDigits(t.count)} رای</strong>
-                    </span>
-                  `;
-                })
-                .join('')}
-            </div>
-            <div class="ww-vote-log">
-              ${voteRecords
-                .map(
-                  (vr) => `
-                <div class="ww-vote-log-row">
-                  <span dir="ltr">@${escapeHtml(vr.voterUsername)}</span>
-                  <span style="color: var(--text-muted);">⬅️ رای به</span>
-                  <strong dir="ltr">@${escapeHtml(vr.targetUsername)}</strong>
-                </div>
-              `
-                )
-                .join('')}
-            </div>
-          </section>
-        `
-            : ''
-        }
 
         <section class="card">
           <div class="card-title">
@@ -1227,7 +1105,7 @@
     }
   }
 
-  // --- Phase 6: Game Over ---
+  // --- Phase 8: Game Over ---
   function renderGameOver(container, ctx) {
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
@@ -1346,9 +1224,11 @@
     if (g.phase === 'mayor_pick') return renderMayorPick(container, ctx);
     if (g.phase === 'role_reveal') return renderRoleReveal(container, ctx);
     if (g.phase === 'questioning') return renderQuestioning(container, ctx);
-    if (['vote_merlin', 'vote_werewolf'].includes(g.phase)) {
-      return renderVotePhase(container, ctx);
+    if (g.phase === 'mayor_confirm_word') return renderMayorConfirmWord(container, ctx);
+    if (g.phase === 'hunt_merlin' || g.phase === 'hunt_werewolf') {
+      return renderHuntPhase(container, ctx);
     }
+    if (g.phase === 'mayor_confirm_hunt') return renderMayorConfirmHunt(container, ctx);
     if (g.phase === 'round_reveal') return renderRoundReveal(container, ctx);
     if (g.phase === 'game_over') return renderGameOver(container, ctx);
   }

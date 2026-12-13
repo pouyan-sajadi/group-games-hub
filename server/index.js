@@ -339,7 +339,7 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
           }
         }
         break;
-      // --- Werewords x Insider (کلمه مخفی / گرگینه) actions ---
+      // --- Werewords (گرگینه کلمات) actions ---
       case 'ww_pick_word':
         if (typeof currentRoom.game.pickWord === 'function') {
           const res = currentRoom.game.pickWord(currentPlayerId, msg.wordIndex);

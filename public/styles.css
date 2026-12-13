@@ -3105,7 +3105,7 @@ html.fh-portrait .forehead-screen {
 }
 
 /* =========================================================
-   Werewords x Insider (کلمه مخفی / گرگینه)
+   Werewords (گرگینه کلمات)
    ========================================================= */
 .ww-rules-card {
   border-color: rgba(167, 139, 250, 0.35);
@@ -3285,11 +3285,6 @@ html.fh-portrait .forehead-screen {
 .ww-peek-card.peeking.theme-werewolf {
   background: linear-gradient(145deg, rgba(244, 63, 94, 0.28), rgba(15, 23, 42, 0.96));
   border-color: rgba(251, 113, 133, 0.78);
-}
-
-.ww-peek-card.peeking.theme-insider {
-  background: linear-gradient(145deg, rgba(168, 85, 247, 0.28), rgba(15, 23, 42, 0.96));
-  border-color: rgba(192, 132, 252, 0.78);
 }
 
 .ww-peek-card.peeking.theme-villager {
@@ -3760,11 +3755,6 @@ html.fh-portrait .forehead-screen {
   border-color: rgba(251, 113, 133, 0.6);
 }
 
-.ww-winner-banner.tone-insider {
-  background: linear-gradient(145deg, rgba(168, 85, 247, 0.3), rgba(15, 23, 42, 0.94));
-  border-color: rgba(192, 132, 252, 0.62);
-}
-
 .ww-winner-banner.tone-none {
   background: linear-gradient(145deg, rgba(100, 116, 139, 0.28), rgba(15, 23, 42, 0.94));
   border-color: rgba(148, 163, 184, 0.45);
@@ -3795,11 +3785,6 @@ html.fh-portrait .forehead-screen {
 .ww-cast-row.theme-merlin {
   border-color: rgba(96, 165, 250, 0.4);
   background: rgba(59, 130, 246, 0.12);
-}
-
-.ww-cast-row.theme-insider {
-  border-color: rgba(192, 132, 252, 0.42);
-  background: rgba(168, 85, 247, 0.13);
 }
 
 .ww-cast-row.theme-mayor {

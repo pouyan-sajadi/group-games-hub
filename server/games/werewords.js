@@ -4,10 +4,8 @@ const MIN_PLAYERS = 4;
 const MAX_PLAYERS = 16;
 const VOTE_MERLIN_DURATION_MS = 45 * 1000;
 const VOTE_WEREWOLF_DURATION_MS = 90 * 1000;
-const VOTE_INSIDER_DURATION_MS = 90 * 1000;
 const MAX_REROLLS_PER_ROUND = 1;
 
-const VALID_MODES = ['werewords', 'insider'];
 const VALID_TOKENS = ['yes', 'no', 'maybe', 'close', 'guessed'];
 
 function getAutoWerewolfCount(playerCount) {
@@ -20,26 +18,7 @@ function getAutoWerewolfCount(playerCount) {
 
 function computeRoleComposition(playerCount, settings = {}) {
   const n = Math.max(0, Number(playerCount) || 0);
-  const mode = VALID_MODES.includes(settings.wwMode) ? settings.wwMode : 'werewords';
   const availableNonMayor = Math.max(0, n - 1);
-
-  if (mode === 'insider') {
-    const insiders = n >= 2 ? 1 : 0;
-    const villagers = Math.max(0, availableNonMayor - insiders);
-    return {
-      mode,
-      playerCount: n,
-      mayor: n >= 1 ? 1 : 0,
-      werewolves: 0,
-      merlins: 0,
-      insiders,
-      villagers,
-      requestedWerewolves: 0,
-      requestedMerlins: 0,
-      exceedsCapacity: false,
-      enoughPlayers: n >= MIN_PLAYERS,
-    };
-  }
 
   const rawWolves = settings.wwWerewolves;
   const requestedWerewolves =
@@ -57,16 +36,17 @@ function computeRoleComposition(playerCount, settings = {}) {
   // Gracefully clamp while always reserving 1 Mayor seat and at least 1 Werewolf when n >= 2
   const werewolves =
     availableNonMayor > 0 ? Math.max(1, Math.min(requestedWerewolves, availableNonMayor)) : 0;
-  const merlins = Math.max(0, Math.min(requestedMerlins, Math.max(0, availableNonMayor - werewolves)));
+  const merlins = Math.max(
+    0,
+    Math.min(requestedMerlins, Math.max(0, availableNonMayor - werewolves))
+  );
   const villagers = Math.max(0, availableNonMayor - werewolves - merlins);
 
   return {
-    mode,
     playerCount: n,
     mayor: n >= 1 ? 1 : 0,
     werewolves,
     merlins,
-    insiders: 0,
     villagers,
     requestedWerewolves,
     requestedMerlins,
@@ -116,24 +96,6 @@ function getOutcomeCopy(outcome) {
         reasonFa: 'کلمه پیدا نشد و گرگینه‌ها از رای‌گیری جون سالم به در بردن!',
         bannerTone: 'evil',
       };
-    case 'good_caught_insider':
-      return {
-        titleFa: '🎉 شهروندها و شهردار برنده شدن!',
-        reasonFa: 'هم کلمه پیدا شد و هم نفوذی با بیشترین رای لو رفت!',
-        bannerTone: 'good',
-      };
-    case 'insider_escaped':
-      return {
-        titleFa: '🕵️ نفوذی برنده شد!',
-        reasonFa: 'کلمه پیدا شد و نفوذی بدون اینکه به‌تنهایی بیشترین رای رو بیاره فرار کرد (+۳ امتیاز)!',
-        bannerTone: 'insider',
-      };
-    case 'insider_timeout_all_lose':
-      return {
-        titleFa: '⏱️ وقت تموم شد — همه باختن!',
-        reasonFa: 'در حالت نفوذی اگه کلمه قبل از پایان زمان پیدا نشه، هیچ‌کس امتیازی نمی‌گیره!',
-        bannerTone: 'none',
-      };
     default:
       return {
         titleFa: 'پایان دور',
@@ -149,13 +111,13 @@ class WerewordsGame {
     this.broadcast = broadcastFn;
     this.hooks = hooks || {};
 
-    // lobby | mayor_pick | role_reveal | questioning | vote_merlin | vote_werewolf | vote_insider | round_reveal | game_over
+    // lobby | mayor_pick | role_reveal | questioning | vote_merlin | vote_werewolf | round_reveal | game_over
     this.phase = 'lobby';
+    this.mode = 'werewords';
     this.gameStartedAt = null;
     this.gameCompletedEmitted = false;
 
     // Snapshotted settings at game start
-    this.mode = 'werewords';
     this.werewolvesSetting = 'auto';
     this.merlinsSetting = 1;
     this.questionMinutes = 4;
@@ -175,7 +137,7 @@ class WerewordsGame {
     this.candidateWords = [];
     this.rerollsRemaining = MAX_REROLLS_PER_ROUND;
     this.secretWord = null; // { word, categoryName, categoryEmoji }
-    this.roles = new Map(); // playerId -> role
+    this.roles = new Map(); // playerId -> 'mayor' | 'merlin' | 'werewolf' | 'villager'
     this.composition = null;
     this.readyPlayers = new Set();
 
@@ -265,14 +227,14 @@ class WerewordsGame {
     this.clearTimers();
     const players = this.room.getActivePlayers();
     if (players.length < MIN_PLAYERS) {
-      return { error: `برای شروع بازی کلمه مخفی حداقل ${MIN_PLAYERS} بازیکن در اتاق لازم است.` };
+      return { error: `برای شروع بازی گرگینه کلمات حداقل ${MIN_PLAYERS} بازیکن در اتاق لازم است.` };
     }
     if (players.length > MAX_PLAYERS) {
       return { error: `حداکثر ${MAX_PLAYERS} بازیکن می‌توانند در این بازی شرکت کنند.` };
     }
 
     const s = this.room.settings || {};
-    this.mode = VALID_MODES.includes(s.wwMode) ? s.wwMode : 'werewords';
+    this.mode = 'werewords';
     this.werewolvesSetting =
       s.wwWerewolves === 'auto'
         ? 'auto'
@@ -320,7 +282,7 @@ class WerewordsGame {
   _startRound(roundNum) {
     this.clearTimers();
 
-    // Include any active players still in room; also admit waiting players at the start of a new round
+    // Admit any waiting players at the start of a new round
     for (const rp of this.room.getActivePlayers()) {
       if (rp.waitingForNextRound) {
         rp.waitingForNextRound = false;
@@ -363,7 +325,6 @@ class WerewordsGame {
     this.secretWord = null;
     this.roles.clear();
     this.composition = computeRoleComposition(this.roundParticipantIds.length, {
-      wwMode: this.mode,
       wwWerewolves: this.werewolvesSetting,
       wwMerlins: this.merlinsSetting,
     });
@@ -418,7 +379,6 @@ class WerewordsGame {
     this.roles.clear();
     const participants = [...this.roundParticipantIds];
     this.composition = computeRoleComposition(participants.length, {
-      wwMode: this.mode,
       wwWerewolves: this.werewolvesSetting,
       wwMerlins: this.merlinsSetting,
     });
@@ -428,24 +388,14 @@ class WerewordsGame {
     const others = shuffleArray(participants.filter((id) => id !== this.mayorId));
     let cursor = 0;
 
-    if (this.mode === 'insider') {
-      if (others.length > 0) {
-        this.roles.set(others[0], 'insider');
-        cursor = 1;
-      }
-      for (let i = cursor; i < others.length; i++) {
-        this.roles.set(others[i], 'villager');
-      }
-    } else {
-      for (let i = 0; i < this.composition.werewolves && cursor < others.length; i++) {
-        this.roles.set(others[cursor++], 'werewolf');
-      }
-      for (let i = 0; i < this.composition.merlins && cursor < others.length; i++) {
-        this.roles.set(others[cursor++], 'merlin');
-      }
-      while (cursor < others.length) {
-        this.roles.set(others[cursor++], 'villager');
-      }
+    for (let i = 0; i < this.composition.werewolves && cursor < others.length; i++) {
+      this.roles.set(others[cursor++], 'werewolf');
+    }
+    for (let i = 0; i < this.composition.merlins && cursor < others.length; i++) {
+      this.roles.set(others[cursor++], 'merlin');
+    }
+    while (cursor < others.length) {
+      this.roles.set(others[cursor++], 'villager');
     }
 
     for (const pid of participants) {
@@ -519,22 +469,18 @@ class WerewordsGame {
         Math.round((Date.now() - (this.phaseStartedAt || Date.now())) / 1000)
       );
 
-      if (this.mode === 'werewords') {
-        const hasMerlin = Array.from(this.roles.values()).includes('merlin');
-        if (hasMerlin) {
-          this._startVotePhase('vote_merlin');
-        } else {
-          this._resolveRound({
-            outcome: 'good_word_no_merlin',
-            winningSide: 'good',
-            votePhase: null,
-            voteRecords: [],
-            voteTally: [],
-            topTargetIds: [],
-          });
-        }
+      const hasMerlin = Array.from(this.roles.values()).includes('merlin');
+      if (hasMerlin) {
+        this._startVotePhase('vote_merlin');
       } else {
-        this._startVotePhase('vote_insider');
+        this._resolveRound({
+          outcome: 'good_word_no_merlin',
+          winningSide: 'good',
+          votePhase: null,
+          voteRecords: [],
+          voteTally: [],
+          topTargetIds: [],
+        });
       }
       return { ok: true, token: 'guessed' };
     }
@@ -568,25 +514,14 @@ class WerewordsGame {
       Math.round((Date.now() - (this.phaseStartedAt || Date.now())) / 1000)
     );
 
-    if (this.mode === 'werewords') {
-      this._startVotePhase('vote_werewolf');
-    } else {
-      this._resolveRound({
-        outcome: 'insider_timeout_all_lose',
-        winningSide: 'none',
-        votePhase: null,
-        voteRecords: [],
-        voteTally: [],
-        topTargetIds: [],
-      });
-    }
+    this._startVotePhase('vote_werewolf');
   }
 
   _getEligibleVoterIds(phase = this.phase) {
     if (phase === 'vote_merlin') {
       return this.roundParticipantIds.filter((id) => this.roles.get(id) === 'werewolf');
     }
-    if (phase === 'vote_werewolf' || phase === 'vote_insider') {
+    if (phase === 'vote_werewolf') {
       return [...this.roundParticipantIds];
     }
     return [];
@@ -598,7 +533,7 @@ class WerewordsGame {
         (id) => id !== this.mayorId && this.roles.get(id) !== 'werewolf'
       );
     }
-    if (phase === 'vote_werewolf' || phase === 'vote_insider') {
+    if (phase === 'vote_werewolf') {
       return this.roundParticipantIds.filter((id) => id !== this.mayorId && id !== voterId);
     }
     return [];
@@ -611,11 +546,7 @@ class WerewordsGame {
     this.votePreviews.clear();
 
     const durationMs =
-      votePhase === 'vote_merlin'
-        ? VOTE_MERLIN_DURATION_MS
-        : votePhase === 'vote_werewolf'
-        ? VOTE_WEREWOLF_DURATION_MS
-        : VOTE_INSIDER_DURATION_MS;
+      votePhase === 'vote_merlin' ? VOTE_MERLIN_DURATION_MS : VOTE_WEREWOLF_DURATION_MS;
 
     this.phaseStartedAt = Date.now();
     this.phaseEndsAt = this.phaseStartedAt + durationMs;
@@ -639,7 +570,7 @@ class WerewordsGame {
   }
 
   submitVote(playerId, targetId) {
-    if (!['vote_merlin', 'vote_werewolf', 'vote_insider'].includes(this.phase)) {
+    if (!['vote_merlin', 'vote_werewolf'].includes(this.phase)) {
       return { error: 'الان مرحله رای‌گیری نیست.' };
     }
     const eligibleVoters = this._getEligibleVoterIds(this.phase);
@@ -667,7 +598,7 @@ class WerewordsGame {
   }
 
   forceCloseVote(playerId) {
-    if (!['vote_merlin', 'vote_werewolf', 'vote_insider'].includes(this.phase)) {
+    if (!['vote_merlin', 'vote_werewolf'].includes(this.phase)) {
       return { error: 'الان مرحله رای‌گیری نیست.' };
     }
     if (playerId !== this.room.hostId) {
@@ -678,7 +609,7 @@ class WerewordsGame {
   }
 
   _resolveVotePhase() {
-    if (!['vote_merlin', 'vote_werewolf', 'vote_insider'].includes(this.phase)) return;
+    if (!['vote_merlin', 'vote_werewolf'].includes(this.phase)) return;
     this.clearTimers();
 
     const votePhase = this.phase;
@@ -738,8 +669,8 @@ class WerewordsGame {
         outcome = 'good_protected_merlin';
         winningSide = 'good';
       }
-    } else if (votePhase === 'vote_werewolf') {
-      // Good wins if ANY player tied for the most votes is a Werewolf
+    } else {
+      // vote_werewolf: Good wins if ANY player tied for the most votes is a Werewolf
       const caughtWolf = topTargetIds.some((id) => this.roles.get(id) === 'werewolf');
       if (caughtWolf) {
         outcome = 'villagers_caught_wolf';
@@ -747,17 +678,6 @@ class WerewordsGame {
       } else {
         outcome = 'wolves_escaped';
         winningSide = 'evil';
-      }
-    } else {
-      // vote_insider: Good wins ONLY if Insider alone has the highest votes; tie -> Insider escapes
-      const caughtInsider =
-        topTargetIds.length === 1 && this.roles.get(topTargetIds[0]) === 'insider';
-      if (caughtInsider) {
-        outcome = 'good_caught_insider';
-        winningSide = 'good';
-      } else {
-        outcome = 'insider_escaped';
-        winningSide = 'insider';
       }
     }
 
@@ -790,9 +710,6 @@ class WerewordsGame {
       } else if (winningSide === 'evil' && role === 'werewolf') {
         pointsAwarded = 2;
         wonRound = true;
-      } else if (winningSide === 'insider' && role === 'insider') {
-        pointsAwarded = 3;
-        wonRound = true;
       }
 
       if (ps) {
@@ -810,7 +727,7 @@ class WerewordsGame {
       };
     });
 
-    const roleOrder = { mayor: 0, merlin: 1, werewolf: 2, insider: 2, villager: 3 };
+    const roleOrder = { mayor: 0, merlin: 1, werewolf: 2, villager: 3 };
     cast.sort(
       (a, b) =>
         (roleOrder[a.role] ?? 9) - (roleOrder[b.role] ?? 9) ||
@@ -822,7 +739,7 @@ class WerewordsGame {
     this.lastRoundResult = {
       roundNumber: this.roundNumber,
       totalRounds: this.totalRounds,
-      mode: this.mode,
+      mode: 'werewords',
       secretWord: this.secretWord,
       wordGuessed: this.wordGuessed,
       questionElapsedSec: this.questionElapsedSec,
@@ -913,7 +830,7 @@ class WerewordsGame {
         won: Boolean(p.won),
         secondsPlayed,
         metrics: {
-          mode: this.mode,
+          mode: 'werewords',
           roundsPlayed: p.roundsPlayed,
           rolesPlayed: p.rolesPlayed,
         },
@@ -924,12 +841,12 @@ class WerewordsGame {
       this.hooks.onGameComplete({
         roomCode: this.room.code,
         gameType: 'werewords-insider',
-        mode: this.mode,
+        mode: 'werewords',
         startedAt,
         endedAt,
         durationSeconds,
         winnerSummary: {
-          mode: this.mode,
+          mode: 'werewords',
           winnerNames: winners.map((w) => w.username),
           roundsPlayed: this.roundNumber,
           topScore,
@@ -966,7 +883,7 @@ class WerewordsGame {
       return;
     }
 
-    if (['vote_merlin', 'vote_werewolf', 'vote_insider'].includes(this.phase)) {
+    if (['vote_merlin', 'vote_werewolf'].includes(this.phase)) {
       const eligible = this._getEligibleVoterIds(this.phase);
       const connected = eligible.filter((id) => this._isPlayerConnected(id));
       if (connected.length === 0 || connected.every((id) => this.votes.has(id))) {
@@ -1014,8 +931,7 @@ class WerewordsGame {
     }
 
     const canSeeSecretWord =
-      isRevealOrEnd ||
-      ['mayor', 'merlin', 'werewolf', 'insider'].includes(viewerRole);
+      isRevealOrEnd || ['mayor', 'merlin', 'werewolf'].includes(viewerRole);
 
     const secretWord = canSeeSecretWord ? this.secretWord : null;
 
@@ -1061,7 +977,7 @@ class WerewordsGame {
 
     // Vote phase payload (strict privacy!)
     let voteState = null;
-    if (['vote_merlin', 'vote_werewolf', 'vote_insider'].includes(this.phase)) {
+    if (['vote_merlin', 'vote_werewolf'].includes(this.phase)) {
       const eligibleVoterIds = this._getEligibleVoterIds(this.phase);
       const viewerCanVote = eligibleVoterIds.includes(viewerId);
       const validTargetIds = viewerCanVote
@@ -1113,7 +1029,7 @@ class WerewordsGame {
     return {
       gameType: 'werewords-insider',
       phase: this.phase,
-      mode: this.mode,
+      mode: 'werewords',
       roundNumber: this.roundNumber,
       totalRounds: this.totalRounds,
       questionMinutes: this.questionMinutes,
@@ -1153,7 +1069,6 @@ module.exports = {
   MAX_PLAYERS,
   VOTE_MERLIN_DURATION_MS,
   VOTE_WEREWOLF_DURATION_MS,
-  VOTE_INSIDER_DURATION_MS,
   getAutoWerewolfCount,
   computeRoleComposition,
 };

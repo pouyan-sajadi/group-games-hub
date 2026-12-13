@@ -46,8 +46,7 @@ class Room {
       pgRevealMode: 'anonymous', // 'anonymous' | 'stingiest' | 'full'
       pgGoldenBalls: true,
       pgTwists: true,
-      // Werewords x Insider settings
-      wwMode: 'werewords', // 'werewords' | 'insider'
+      // Werewords (گرگینه کلمات) settings
       wwWerewolves: 'auto', // 'auto' | 1 | 2 | 3 | 4
       wwMerlins: 1, // 0 | 1 | 2
       wwQuestionMinutes: 4, // 3 | 4 | 5 | 6
@@ -450,10 +449,7 @@ class Room {
     if (typeof patch.pgTwists === 'boolean') {
       this.settings.pgTwists = patch.pgTwists;
     }
-    // Werewords x Insider settings
-    if (patch.wwMode === 'werewords' || patch.wwMode === 'insider') {
-      this.settings.wwMode = patch.wwMode;
-    }
+    // Werewords (گرگینه کلمات) settings
     if (patch.wwWerewolves === 'auto') {
       this.settings.wwWerewolves = 'auto';
     } else if (typeof patch.wwWerewolves === 'number' || typeof patch.wwWerewolves === 'string') {

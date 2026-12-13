@@ -21,13 +21,6 @@
       theme: 'werewolf',
       goal: 'کلمه رو می‌دونی! سعی کن جمع رو منحرف کنی تا وقت تموم شه — اگه کلمه پیدا شد، حواست باشه کی زیادی دقیق راهنمایی می‌کرد (مرلین)!',
     },
-    insider: {
-      title: 'نفوذی',
-      teamLabel: 'تیم نفوذی',
-      emoji: '🕵️',
-      theme: 'insider',
-      goal: 'کلمه رو می‌دونی! باید کمک کنی کلمه قبل از پایان وقت پیدا شه (وگرنه تو هم می‌بازی!) اما جوری رفتار کن که آخرش کسی بهت شک نکنه!',
-    },
     villager: {
       title: 'شهروند',
       teamLabel: 'تیم خوب',
@@ -183,7 +176,7 @@
       }
     }
 
-    if (g.phase !== 'questioning' && !['vote_merlin', 'vote_werewolf', 'vote_insider'].includes(g.phase)) {
+    if (g.phase !== 'questioning' && !['vote_merlin', 'vote_werewolf'].includes(g.phase)) {
       stopTimerLoop();
     }
 
@@ -195,14 +188,14 @@
 
     // Phase-transition local SFX
     if (prevPhase !== g.phase) {
-      if (prevPhase === 'questioning' && (g.phase === 'vote_merlin' || g.phase === 'vote_insider')) {
+      if (prevPhase === 'questioning' && g.phase === 'vote_merlin') {
         playWwSound(ctx, 'guessed');
       } else if (prevPhase === 'questioning' && g.phase === 'vote_werewolf') {
         playWwSound(ctx, 'reveal_all_lose');
       } else if (g.phase === 'round_reveal' && g.lastRoundResult) {
         const tone = g.lastRoundResult.bannerTone;
         if (tone === 'good') playWwSound(ctx, 'reveal_good');
-        else if (tone === 'evil' || tone === 'insider') playWwSound(ctx, 'reveal_evil');
+        else if (tone === 'evil') playWwSound(ctx, 'reveal_evil');
         else playWwSound(ctx, 'reveal_all_lose');
       } else if (g.phase === 'game_over') {
         playWwSound(ctx, 'reveal_good');
@@ -355,7 +348,6 @@
 
   function renderTopBar(g, ctx, { showTimer = false, urgentThreshold = 15, badgeText = null } = {}) {
     const { state, toFarsiDigits } = ctx;
-    const modeLabel = g.mode === 'insider' ? '🕵️ نفوذی' : '🐺 گرگینه';
     let timerHtml = '';
     if (showTimer && g.phaseEndsAt) {
       const nowServer = Date.now() + (state.serverOffsetMs || 0);
@@ -364,7 +356,7 @@
     }
     return `
       <div class="row" style="justify-content: space-between; flex-wrap: wrap;">
-        <span class="pill">${badgeText || `${modeLabel} • دور ${toFarsiDigits(g.roundNumber)} از ${toFarsiDigits(g.totalRounds)}`}</span>
+        <span class="pill">${badgeText || `🐺 گرگینه کلمات • دور ${toFarsiDigits(g.roundNumber)} از ${toFarsiDigits(g.totalRounds)}`}</span>
         <div class="row" style="gap: 8px;">
           ${timerHtml}
           ${ctx.renderConnectionPill()}
@@ -821,7 +813,7 @@
     }
   }
 
-  // --- Phase 4: Vote Phases (vote_merlin / vote_werewolf / vote_insider) ---
+  // --- Phase 4: Vote Phases (vote_merlin / vote_werewolf) ---
   function renderVotePhase(container, ctx) {
     const { state, toFarsiDigits, escapeHtml } = ctx;
     const g = state.game;
@@ -837,8 +829,6 @@
     };
     const isHost = state.you === state.room.hostId;
     const isMerlinSnipe = g.phase === 'vote_merlin';
-    const isWolfVote = g.phase === 'vote_werewolf';
-    const isInsiderVote = g.phase === 'vote_insider';
 
     const lockedTargetId = vs.viewerVotedTargetId;
     const activeSelection =
@@ -855,18 +845,12 @@
       phaseSub =
         'گرگینه‌ها ۴۵ ثانیه وقت دارن مرلین رو شکار کنن! اگه بیشترین رای گرگینه‌ها به مرلین برسه، گرگینه‌ها پیروزی رو می‌دزدن!';
       voteBtnLabel = '🎯 ثبت نهایی شکار مرلین';
-    } else if (isWolfVote) {
+    } else {
       badgeText = '🐺 رای‌گیری گرگینه';
       phaseTitle = '⏱️ وقت تموم شد و کلمه پیدا نشد!';
       phaseSub =
         'همه رای بدن کی گرگینه بود — اگه گرگینه بیشترین رای (حتی در تساوی) رو بیاره، شهروندها برنده می‌شن!';
       voteBtnLabel = '🗳️ ثبت نهایی رای علیه گرگینه';
-    } else {
-      badgeText = '🕵️ رای‌گیری نفوذی';
-      phaseTitle = '🎉 کلمه پیدا شد — حالا نفوذی رو پیدا کنین!';
-      phaseSub =
-        'همه رای بدن نفوذی کی بود — فقط اگه نفوذی به‌تنهایی بیشترین رای رو بیاره لو می‌ره؛ در تساوی نفوذی فرار می‌کنه!';
-      voteBtnLabel = '🗳️ ثبت نهایی رای علیه نفوذی';
     }
 
     const wolfSelections = Array.isArray(vs.wolfSelections) ? vs.wolfSelections : null;
@@ -900,7 +884,7 @@
             ? `
           <section class="card">
             <div class="card-title" style="margin-bottom: 10px;">
-              <span>${isMerlinSnipe ? '🐺 مرلین کی بود؟' : isWolfVote ? '🐺 گرگینه کی بود؟' : '🕵️ نفوذی کی بود؟'}</span>
+              <span>${isMerlinSnipe ? '🐺 مرلین کی بود؟' : '🐺 گرگینه کی بود؟'}</span>
               <span class="hub-pill-live">${toFarsiDigits(vs.votedCount)} از ${toFarsiDigits(vs.totalVoters)} رای</span>
             </div>
 
@@ -1257,7 +1241,7 @@
         ? `🏆 <span dir="ltr">@${escapeHtml(winners[0].username)}</span> قهرمان شد!`
         : winners.length > 1
         ? `🏆 قهرمانی مشترک: ${winners.map((w) => `<span dir="ltr">@${escapeHtml(w.username)}</span>`).join(' و ')}`
-        : '🐺 پایان بازی کلمه مخفی!';
+        : '🐺 پایان بازی گرگینه کلمات!';
 
     const topScore = standings.length > 0 ? standings[0].score : 0;
 
@@ -1282,7 +1266,7 @@
         <section class="card">
           <div class="card-title">
             <span>📊 جدول نهایی امتیازات</span>
-            <span style="font-size: 0.78rem; color: var(--text-muted);">${g.mode === 'insider' ? '🕵️ نفوذی' : '🐺 گرگینه'}</span>
+            <span style="font-size: 0.78rem; color: var(--text-muted);">🐺 گرگینه کلمات</span>
           </div>
           ${standings
             .map((p, idx) => {
@@ -1362,7 +1346,7 @@
     if (g.phase === 'mayor_pick') return renderMayorPick(container, ctx);
     if (g.phase === 'role_reveal') return renderRoleReveal(container, ctx);
     if (g.phase === 'questioning') return renderQuestioning(container, ctx);
-    if (['vote_merlin', 'vote_werewolf', 'vote_insider'].includes(g.phase)) {
+    if (['vote_merlin', 'vote_werewolf'].includes(g.phase)) {
       return renderVotePhase(container, ctx);
     }
     if (g.phase === 'round_reveal') return renderRoundReveal(container, ctx);

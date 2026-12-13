@@ -50,15 +50,15 @@ const GAME_REGISTRY = [
   },
   {
     id: 'werewords-insider',
-    nameFa: 'کلمه مخفی / گرگینه',
-    nameEn: 'Werewords × Insider',
+    nameFa: 'گرگینه کلمات',
+    nameEn: 'Werewords',
     emoji: '🐺',
     mode: 'ffa',
     minPlayers: 4,
     maxPlayers: 16,
     status: 'live',
     supportsMidGameJoin: false,
-    descriptionFa: 'سوال بله و نه بپرس تا کلمه رو پیدا کنی — ولی مراقب گرگینه‌ها و مرلین باش!',
+    descriptionFa: 'با سوال بله و نه کلمه مخفی رو پیدا کن — مراقب گرگینه‌ها و مرلین باش!',
     create: (room, broadcastFn, hooks) => new WerewordsGame(room, broadcastFn, hooks),
   },
   {

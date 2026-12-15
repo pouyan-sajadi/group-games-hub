@@ -1583,7 +1583,7 @@
               id: 'avalon',
               nameFa: 'آوالون',
               emoji: '⚔️',
-              minPlayers: 5,
+              minPlayers: 1, // TEMP: lowered from 5 for solo/small testing
               maxPlayers: 12,
               descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
             },
@@ -2243,6 +2243,10 @@
     const avOberon = typeof settings.avOberon === 'boolean' ? settings.avOberon : false;
     const avPlayerCount = players.length;
     const AV_CONFIGS = {
+      1: { good: 1, evil: 0, quests: [1, 1, 1, 1, 1], twoFails: false },
+      2: { good: 1, evil: 1, quests: [1, 2, 1, 2, 2], twoFails: false },
+      3: { good: 2, evil: 1, quests: [2, 2, 2, 2, 2], twoFails: false },
+      4: { good: 3, evil: 1, quests: [2, 3, 2, 3, 3], twoFails: false },
       5: { good: 3, evil: 2, quests: [2, 3, 2, 3, 3], twoFails: false },
       6: { good: 4, evil: 2, quests: [2, 3, 4, 3, 4], twoFails: false },
       7: { good: 4, evil: 3, quests: [2, 3, 3, 4, 4], twoFails: true },
@@ -2253,8 +2257,8 @@
       12: { good: 8, evil: 4, quests: [4, 4, 5, 6, 6], twoFails: true },
     };
     const avCfg = AV_CONFIGS[avPlayerCount] || null;
-    const avGoodRoles = avCfg ? ['🧙‍♂️ مرلین'] : [];
-    const avEvilRoles = avCfg ? ['🗡️ قاتل'] : [];
+    const avGoodRoles = avCfg && avCfg.good > 0 ? ['🧙‍♂️ مرلین'] : [];
+    const avEvilRoles = avCfg && avCfg.evil > 0 ? ['🗡️ قاتل'] : [];
     const avSkippedNotes = [];
     if (avCfg) {
       if (avPercivalMorgana) {
@@ -2707,10 +2711,10 @@
             </div>
 
             ${
-              avPlayerCount < 5
+              avPlayerCount < 1
                 ? `
               <div class="ww-comp-pill warn">
-                ⚠️ برای شروع آوالون حداقل ۵ بازیکن لازمه (الان ${toFarsiDigits(avPlayerCount)} نفر در اتاق هستن)
+                ⚠️ حداقل ۱ بازیکن در اتاق لازم است
               </div>
             `
                 : avPlayerCount > 12
@@ -2720,10 +2724,15 @@
               </div>
             `
                 : `
+              ${
+                avPlayerCount < 5
+                  ? '<div class="av-test-mode-pill">🧪 حالت تست (پیشنهادی برای جمع واقعی: ۵ تا ۱۲ نفر)</div>'
+                  : ''
+              }
               <div class="ww-comp-pill ok av-comp-box">
                 <div>🎭 ترکیب ${toFarsiDigits(avPlayerCount)} نفر: <strong>🔵 ${toFarsiDigits(avCfg.good)} خوب</strong> در برابر <strong>🔴 ${toFarsiDigits(avCfg.evil)} بد</strong></div>
-                <div class="av-comp-roles">🔵 ${avGoodRoles.join(' • ')}</div>
-                <div class="av-comp-roles">🔴 ${avEvilRoles.join(' • ')}</div>
+                <div class="av-comp-roles">🔵 ${avGoodRoles.join(' • ') || '—'}</div>
+                <div class="av-comp-roles">🔴 ${avEvilRoles.join(' • ') || '— (بدون تیم بد)'}</div>
                 <div class="av-comp-quests">
                   ⚔️ ظرفیت ماموریت‌ها: ${avCfg.quests.map((q) => toFarsiDigits(q)).join(' - ')}
                   ${avCfg.twoFails ? ' • ماموریت ۴: ۲×❌ برای شکست' : ''}

@@ -1,10 +1,16 @@
 const crypto = require('crypto');
 
-const MIN_PLAYERS = 5;
+const MIN_PLAYERS = 1; // TEMP: lowered from 5 for solo/small testing
 const MAX_PLAYERS = 12;
 const MAX_REJECT_STREAK = 5;
 
 const QUEST_CONFIGS = {
+  // TEMP test configs for 1-4 players (real Avalon is 5-12 players)
+  1: { good: 1, evil: 0, quests: [1, 1, 1, 1, 1], twoFailsQuest4: false },
+  2: { good: 1, evil: 1, quests: [1, 2, 1, 2, 2], twoFailsQuest4: false },
+  3: { good: 2, evil: 1, quests: [2, 2, 2, 2, 2], twoFailsQuest4: false },
+  4: { good: 3, evil: 1, quests: [2, 3, 2, 3, 3], twoFailsQuest4: false },
+  // Official Avalon 5-12 player table
   5: { good: 3, evil: 2, quests: [2, 3, 2, 3, 3], twoFailsQuest4: false },
   6: { good: 4, evil: 2, quests: [2, 3, 4, 3, 4], twoFailsQuest4: false },
   7: { good: 4, evil: 3, quests: [2, 3, 3, 4, 4], twoFailsQuest4: true },
@@ -21,6 +27,10 @@ const ROLE_META = {
     team: 'good',
     emoji: '🧙‍♂️',
     nameFa: 'مرلین',
+    powerFa:
+      'تمام اعضای تیم بد رو می‌شناسی (به جز موردرد اگه تو بازی باشه)! باید زیرپوستی به تیم خوب کمک کنی، اما مواظب باش خیلی تابلو راهنمایی نکنی چون آخر بازی قاتل دنبال شکار توئه!',
+    winFa: '۳ ماموریت موفق بشه و آخر بازی قاتل نتونه تو رو تشخیص بده.',
+    shortFa: 'همه اعضای تیم بد (جز موردرد) رو می‌شناسه ولی باید هویتش رو از قاتل مخفی نگه داره.',
     goalFa:
       'تیم بد رو می‌شناسی! زیرپوستی به تیم خوب کمک کن ولی طوری بازی نکن که قاتل هویتت رو بفهمه.',
   },
@@ -29,6 +39,10 @@ const ROLE_META = {
     team: 'good',
     emoji: '🛡️',
     nameFa: 'پرسیوال',
+    powerFa:
+      'اگه مورگانا تو بازی باشه، ۲ اسم می‌بینی که یکی «مرلین واقعی» و اون یکی «مورگانا»ست (با ترتیب تصادفی)! از رفتار و رای‌هاشون بفهم کدوم مرلین واقعیه و ازش دفاع کن تا قاتل نشناستش.',
+    winFa: '۳ ماموریت موفق بشه و مرلین واقعی آخر بازی از دست قاتل در امان بمونه.',
+    shortFa: 'مرلین و مورگانا رو می‌بینه ولی نمی‌دونه کدوم واقعیه؛ از مرلین واقعی محافظت می‌کنه.',
     goalFa:
       'مرلین و مورگانا رو می‌بینی ولی نمی‌دونی کدوم واقعیه! مرلین واقعی رو تشخیص بده و ازش محافظت کن.',
   },
@@ -37,6 +51,10 @@ const ROLE_META = {
     team: 'good',
     emoji: '⚔️',
     nameFa: 'شوالیه وفادار',
+    powerFa:
+      'اطلاعات مخفی شب نداری، اما قدرتت تو تحلیل رای‌ها، تیم‌های پیشنهادی و نتیجه ماموریت‌هاست! به تیم‌های مشکوک رای منفی بده و فقط وقتی مطمئنی خرابکار تو تیم نیست تایید کن.',
+    winFa: '۳ ماموریت با موفقیت تموم بشه و مرلین آخر بازی شکار نشه.',
+    shortFa: 'عضو وفادار تیم خوب بدون اطلاعات مخفی — با تحلیل رای‌ها و ماموریت‌ها خرابکارها رو پیدا می‌کنه.',
     goalFa:
       'با تحلیل رای‌ها و ماموریت‌ها خرابکارها رو پیدا کن و ۳ ماموریت رو با موفقیت تموم کن.',
   },
@@ -45,6 +63,10 @@ const ROLE_META = {
     team: 'evil',
     emoji: '🗡️',
     nameFa: 'قاتل',
+    powerFa:
+      'هم‌تیمی‌های تیم بدت (جز اوبرون) رو می‌شناسی و می‌تونی تو ماموریت‌ها خرابکاری کنی. مهم‌تر از همه: اگه تیم خوب ۳ ماموریت برد، شلیک آخر دست توئه تا «مرلین» رو حدس بزنی و بازی رو بدزدی!',
+    winFa: '۳ ماموریت شکست بخوره، یا ۵ رای رد متوالی بشه، یا آخر بازی مرلین رو درست شکار کنی!',
+    shortFa: 'عضو تیم بد که اگه تیم خوب ۳ ماموریت ببره، آخرین شانس شکار مرلین دست اونه!',
     goalFa:
       'ماموریت‌ها رو خراب کن! اگه تیم خوب ۳ ماموریت ببره، آخرین شانس تیم بد شکار مرلین توسط توئه.',
   },
@@ -53,6 +75,10 @@ const ROLE_META = {
     team: 'evil',
     emoji: '🔮',
     nameFa: 'مورگانا',
+    powerFa:
+      'هم‌تیمی‌های تیم بدت (جز اوبرون) رو می‌شناسی و برای «پرسیوال» دقیقاً شبیه مرلین دیده می‌شی! خودت رو جای مرلین واقعی جا بزن تا پرسیوال رو گول بزنی و اعتماد جمع رو به دست بیاری.',
+    winFa: '۳ ماموریت شکست بخوره، یا ۵ رای رد متوالی بشه، یا قاتل آخر بازی مرلین رو شکار کنه!',
+    shortFa: 'برای پرسیوال شبیه مرلین دیده می‌شه تا پرسیوال رو فریب بده و خودش رو جای مرلین جا بزنه.',
     goalFa:
       'برای پرسیوال شبیه مرلین به نظر می‌رسی! خودت رو جای مرلین جا بزن و تیم خوب رو گمراه کن.',
   },
@@ -61,6 +87,10 @@ const ROLE_META = {
     team: 'evil',
     emoji: '🖤',
     nameFa: 'موردرد',
+    powerFa:
+      'هم‌تیمی‌های تیم بدت (جز اوبرون) رو می‌شناسی و برگ برنده بزرگی داری: «مرلین» اصلاً نمی‌دونه تو عضو تیم بدی! خیلی طبیعی نقش شوالیه خوب بازی کن و تو لحظه حساس ماموریت رو خراب کن.',
+    winFa: '۳ ماموریت شکست بخوره، یا ۵ رای رد متوالی بشه، یا قاتل آخر بازی مرلین رو شکار کنه!',
+    shortFa: 'رئیس تیم بد که از چشم مرلین کاملاً پنهانه و مرلین نمی‌شناستش!',
     goalFa:
       'از چشم مرلین پنهانی! مرلین نمی‌دونه عضو تیم بدی — از این برگ برنده برای خرابکاری استفاده کن.',
   },
@@ -69,6 +99,10 @@ const ROLE_META = {
     team: 'evil',
     emoji: '👁️',
     nameFa: 'اوبرون',
+    powerFa:
+      'عضو تیم بدی ولی تنهایی بازی می‌کنی: نه هم‌تیمی‌های تیم بدت رو می‌بینی و نه اون‌ها می‌دونن تو عضو تیم بدی! فقط «مرلین» تو رو می‌شناسه — حواست باشه تو ماموریت‌ها زیرکانه خرابکاری کنی.',
+    winFa: '۳ ماموریت شکست بخوره، یا ۵ رای رد متوالی بشه، یا قاتل آخر بازی مرلین رو شکار کنه!',
+    shortFa: 'عضو تنهای تیم بد؛ هم‌تیمی‌هاش رو نمی‌بینه و اونا هم نمی‌شناسنش (ولی مرلین می‌بینتش!).',
     goalFa:
       'هم‌تیمی‌هات رو نمی‌بینی و اون‌ها هم تو رو نمی‌شناسن — ولی عضو تیم بدی و باید ماموریت‌ها رو خراب کنی!',
   },
@@ -77,6 +111,10 @@ const ROLE_META = {
     team: 'evil',
     emoji: '😈',
     nameFa: 'خادم موردرد',
+    powerFa:
+      'هم‌تیمی‌های تیم بدت (جز اوبرون) رو می‌شناسی! باهاشون بی‌سروصدا هماهنگ باش، به تیم خوب شک بنداز، سرنخ بده تا مرلین لو بره و تو ماموریت‌ها خرابکاری کن.',
+    winFa: '۳ ماموریت شکست بخوره، یا ۵ رای رد متوالی بشه، یا قاتل آخر بازی مرلین رو شکار کنه!',
+    shortFa: 'عضو تیم بد که هم‌تیمی‌هاش رو می‌شناسه و برای شکست ماموریت‌ها و پیدا کردن مرلین تلاش می‌کنه.',
     goalFa:
       'با هم‌تیمی‌های تیم بدت هماهنگ شو، اعتماد جمع رو جلب کن و ۳ ماموریت رو به شکست بکشون.',
   },
@@ -119,8 +157,8 @@ function computeRoleComposition(playerCount, settings = {}) {
   const useMordred = typeof settings.avMordred === 'boolean' ? settings.avMordred : false;
   const useOberon = typeof settings.avOberon === 'boolean' ? settings.avOberon : false;
 
-  const goodRoles = ['merlin'];
-  const evilRoles = ['assassin'];
+  const goodRoles = cfg.good > 0 ? ['merlin'] : [];
+  const evilRoles = cfg.evil > 0 ? ['assassin'] : [];
   const skippedRoles = [];
 
   if (usePercivalMorgana) {
@@ -298,9 +336,12 @@ class AvalonGame {
       if (!role) continue;
 
       if (role.id === 'merlin') {
+        const hasVisibleEvil = allEvilExceptMordred.length > 0;
         this.privateIntel.set(pid, {
-          labelFa: '👁️ اعضای تیم بد که می‌شناسی:',
-          noteFa: hasMordred
+          labelFa: hasVisibleEvil ? '👁️ اعضای تیم بد که می‌شناسی:' : null,
+          noteFa: !hasVisibleEvil
+            ? 'در این حالت تست تک‌نفره بازیکن تیم بدی در بازی نیست!'
+            : hasMordred
             ? '⚠️ یادت باشه موردرد از چشمت پنهانه و تو این لیست نیست!'
             : 'تمام اعضای تیم بد همین‌ها هستن — هویتت رو لو نده!',
           targetIds: cryptoShuffle(allEvilExceptMordred),
@@ -371,6 +412,7 @@ class AvalonGame {
       team: ROLE_META[rid].team,
       emoji: ROLE_META[rid].emoji,
       nameFa: ROLE_META[rid].nameFa,
+      shortFa: ROLE_META[rid].shortFa,
     }));
 
     if (typeof this.room.clearPendingLateJoins === 'function') {
@@ -796,7 +838,9 @@ class AvalonGame {
         this.evilWins >= 3
           ? 'evil_wins'
           : this.goodWins >= 3
-          ? 'assassination'
+          ? this.assassinId
+            ? 'assassination'
+            : 'good_wins'
           : 'next_quest',
     };
 
@@ -820,8 +864,12 @@ class AvalonGame {
     }
 
     if (this.goodWins >= 3) {
-      this._enterAssassination();
-      return { ok: true, nextPhase: 'assassination' };
+      if (this.assassinId) {
+        this._enterAssassination();
+        return { ok: true, nextPhase: 'assassination' };
+      }
+      this._enterGameOver('good', 'good_protected_merlin');
+      return { ok: true, nextPhase: 'game_over' };
     }
 
     this.questNumber += 1;
@@ -1124,6 +1172,9 @@ class AvalonGame {
         team: r.team,
         emoji: r.emoji,
         nameFa: r.nameFa,
+        powerFa: r.powerFa,
+        winFa: r.winFa,
+        shortFa: r.shortFa,
         goalFa: r.goalFa,
       };
       const rawIntel = this.privateIntel.get(viewerId);
@@ -1294,5 +1345,6 @@ module.exports = {
   QUEST_CONFIGS,
   ROLE_META,
   computeRoleComposition,
+  buildRoleDistribution: computeRoleComposition,
   getQuestConfig,
 };

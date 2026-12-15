@@ -201,7 +201,7 @@
           showHistoryBtn
             ? `
           <button id="btn-av-open-history" type="button" class="av-history-pill-btn">
-            📜 تاریخچه ماموریت‌ها
+            📜 تاریخچه و نقش‌ها
             <span id="av-history-count" class="av-history-count">${toFarsiDigits(historyCount)}</span>
           </button>
         `
@@ -309,7 +309,23 @@
             <span class="av-role-emoji">${escapeHtml(role.emoji)}</span>
             <span class="av-role-name">${escapeHtml(role.nameFa)}</span>
           </div>
-          <div class="av-role-goal">${escapeHtml(role.goalFa)}</div>
+
+          <div class="av-role-explain-box">
+            <div class="av-role-explain-row">
+              <div class="av-role-explain-title">✨ قدرت و نقشت:</div>
+              <div class="av-role-explain-text">${escapeHtml(role.powerFa || role.goalFa || '')}</div>
+            </div>
+            ${
+              role.winFa
+                ? `
+              <div class="av-role-explain-row win-row">
+                <div class="av-role-explain-title">🏆 چطوری می‌بری؟</div>
+                <div class="av-role-explain-text">${escapeHtml(role.winFa)}</div>
+              </div>
+            `
+                : ''
+            }
+          </div>
 
           ${
             intel.players && intel.players.length > 0
@@ -463,6 +479,17 @@
     const goodDeck = deck.filter((r) => r.team === 'good');
     const evilDeck = deck.filter((r) => r.team === 'evil');
 
+    // Deduplicate active roles into a clean beginner-friendly mini-glossary (zero player identity leaks!)
+    const glossaryMap = new Map();
+    for (const r of deck) {
+      if (!glossaryMap.has(r.id)) {
+        glossaryMap.set(r.id, { ...r, count: 1 });
+      } else {
+        glossaryMap.get(r.id).count += 1;
+      }
+    }
+    const glossaryItems = Array.from(glossaryMap.values());
+
     return `
       ${
         deck.length > 0
@@ -470,12 +497,29 @@
         <div class="av-deck-box">
           <div class="av-deck-row">
             <span class="av-deck-team good">🔵 خوب (${toFarsiDigits(goodDeck.length)}):</span>
-            <span>${goodDeck.map((r) => `${escapeHtml(r.emoji)} ${escapeHtml(r.nameFa)}`).join(' • ')}</span>
+            <span>${goodDeck.map((r) => `${escapeHtml(r.emoji)} ${escapeHtml(r.nameFa)}`).join(' • ') || '—'}</span>
           </div>
           <div class="av-deck-row">
             <span class="av-deck-team evil">🔴 بد (${toFarsiDigits(evilDeck.length)}):</span>
-            <span>${evilDeck.map((r) => `${escapeHtml(r.emoji)} ${escapeHtml(r.nameFa)}`).join(' • ')}</span>
+            <span>${evilDeck.map((r) => `${escapeHtml(r.emoji)} ${escapeHtml(r.nameFa)}`).join(' • ') || '—'}</span>
           </div>
+        </div>
+
+        <div class="av-hist-section-title">📖 نقش‌های فعال این دست</div>
+        <div class="av-glossary-list">
+          ${glossaryItems
+            .map(
+              (r) => `
+            <div class="av-glossary-item ${r.team}">
+              <div class="av-glossary-head">
+                <span>${escapeHtml(r.emoji)} <strong>${escapeHtml(r.nameFa)}</strong>${r.count > 1 ? ` (×${toFarsiDigits(r.count)})` : ''}</span>
+                <span class="av-mini-badge ${r.team}">${r.team === 'good' ? '🔵 خوب' : '🔴 بد'}</span>
+              </div>
+              ${r.shortFa ? `<div class="av-glossary-desc">${escapeHtml(r.shortFa)}</div>` : ''}
+            </div>
+          `
+            )
+            .join('')}
         </div>
       `
           : ''
@@ -487,9 +531,9 @@
   function renderHistoryDrawerShell(g, ctx) {
     return `
       <div id="av-history-backdrop" class="modal-backdrop ${av.historyOpen ? '' : 'hidden'}">
-        <div class="modal-sheet av-history-sheet" role="dialog" aria-label="تاریخچه ماموریت‌ها">
+        <div class="modal-sheet av-history-sheet" role="dialog" aria-label="تاریخچه و نقش‌ها">
           <div class="card-title" style="margin-bottom: 6px;">
-            <span>📜 تاریخچه ماموریت‌ها و نقش‌های بازی</span>
+            <span>📜 تاریخچه و نقش‌ها</span>
             <button id="btn-av-close-history" type="button" class="btn btn-secondary btn-sm">بستن ✕</button>
           </div>
           <div id="av-history-body" class="av-history-body">
@@ -1330,9 +1374,23 @@
                   : ''
               }
             </div>
-            <p class="av-quest-action-sub">
-              مخفیانه کارتت رو انتخاب کن! کارت‌ها کاملاً ناشناس و بر زده نمایش داده می‌شن.
-            </p>
+
+            <div class="av-quest-guide ${g.viewerCanPlayFail ? 'evil' : 'good'}">
+              <div class="av-quest-guide-text">
+                ${
+                  g.viewerCanPlayFail
+                    ? '🔴 تو عضو تیم بد هستی! می‌تونی «💀 خرابکاری» بزنی تا ماموریت شکست بخوره، یا «🛡️ موفقیت» بزنی تا شک کسی نیفته روت و بعداً خیانت کنی. کارت‌ها کاملاً ناشناس و قاطی نمایش داده می‌شن.'
+                    : '🔵 تو عضو تیم خوب هستی و فقط می‌تونی کارت «🛡️ موفقیت» بزنی. همه کارت‌های این ماموریت قاطی و ناشناس نمایش داده می‌شن.'
+                }
+              </div>
+              <div class="av-quest-fails-callout ${g.currentFailsNeeded >= 2 ? 'two-fails' : ''}">
+                ${
+                  g.currentFailsNeeded >= 2
+                    ? '⚠️ در این ماموریت برای شکست، حداقل <strong>۲ کارت خرابکاری</strong> لازمه!'
+                    : '⚠️ در این ماموریت حتی <strong>۱ کارت خرابکاری</strong> کل ماموریت رو شکست می‌ده!'
+                }
+              </div>
+            </div>
 
             <div id="av-my-quest-banner" class="av-my-vote-banner ${hasSubmitted ? '' : 'hidden'}">
               ${
@@ -1372,11 +1430,18 @@
             : `
           <section class="card av-quest-wait-card">
             <div style="font-size: 2.3rem; margin-bottom: 6px;">🤫</div>
-            <div style="font-size: 1.08rem; font-weight: 900; margin-bottom: 4px;">
+            <div style="font-size: 1.08rem; font-weight: 900; margin-bottom: 6px;">
               ماموریت ${toFarsiDigits(g.questNumber)} در حال اجراست...
             </div>
-            <div style="font-size: 0.86rem; color: #cbd5e1; line-height: 1.6;">
-              اعضای تیم ماموریت دارن مخفیانه کارت «موفقیت» یا «خرابکاری» ثبت می‌کنن!
+            <div style="font-size: 0.86rem; color: #e2e8f0; line-height: 1.65;">
+              فقط اعضای تیم انتخاب‌شده هر کدوم مخفیانه ۱ کارت می‌زنن (موفقیت یا خرابکاری) — بعد همه کارت‌ها قاطی و ناشناس نمایش داده می‌شن!
+            </div>
+            <div class="av-quest-fails-callout ${g.currentFailsNeeded >= 2 ? 'two-fails' : ''}" style="margin-top: 10px;">
+              ${
+                g.currentFailsNeeded >= 2
+                  ? '⚠️ در این ماموریت برای شکست، حداقل <strong>۲ کارت خرابکاری</strong> لازمه!'
+                  : '⚠️ در این ماموریت حتی <strong>۱ کارت خرابکاری</strong> کل ماموریت رو شکست می‌ده!'
+              }
             </div>
           </section>
         `
@@ -1471,7 +1536,7 @@
     const nextLabel =
       res.nextAction === 'assassination'
         ? '🗡️ رفتن به مرحله شکار مرلین!'
-        : res.nextAction === 'evil_wins'
+        : res.nextAction === 'evil_wins' || res.nextAction === 'good_wins'
         ? '🏆 دیدن نتیجه نهایی بازی'
         : `➡️ ماموریت بعدی (ماموریت ${toFarsiDigits(res.questNumber + 1)})`;
 

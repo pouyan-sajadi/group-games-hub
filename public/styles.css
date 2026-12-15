@@ -5760,3 +5760,129 @@ html.fh-portrait .forehead-screen {
 .av-vote-chip.absent {
   color: #94a3b8;
 }
+
+/* First-Timer Clarity: Role Explanation Boxes, Quest Guidance, Mini-Glossary & Test Mode Pill */
+.av-test-mode-pill {
+  padding: 9px 12px;
+  border-radius: 13px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px dashed rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+  font-size: 0.82rem;
+  font-weight: 800;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.av-role-explain-box {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.av-role-explain-row {
+  background: rgba(11, 16, 32, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 13px;
+  padding: 9px 11px;
+}
+
+.av-role-explain-row.win-row {
+  border-color: rgba(253, 224, 71, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.av-role-explain-title {
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: #fde68a;
+  margin-bottom: 3px;
+}
+
+.av-role-explain-text {
+  font-size: 0.84rem;
+  line-height: 1.65;
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+.av-quest-guide {
+  border-radius: 15px;
+  padding: 12px 13px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.av-quest-guide.good {
+  background: rgba(59, 130, 246, 0.15);
+  border: 1.5px solid rgba(96, 165, 250, 0.45);
+}
+
+.av-quest-guide.evil {
+  background: rgba(244, 63, 94, 0.16);
+  border: 1.5px solid rgba(251, 113, 133, 0.48);
+}
+
+.av-quest-guide-text {
+  font-size: 0.86rem;
+  line-height: 1.68;
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.av-quest-fails-callout {
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(253, 224, 71, 0.42);
+  color: #fef08a;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.av-quest-fails-callout.two-fails {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.72);
+}
+
+.av-glossary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.av-glossary-item {
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.av-glossary-item.good {
+  border-color: rgba(96, 165, 250, 0.28);
+}
+
+.av-glossary-item.evil {
+  border-color: rgba(251, 113, 133, 0.3);
+}
+
+.av-glossary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+}
+
+.av-glossary-desc {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: #cbd5e1;
+}

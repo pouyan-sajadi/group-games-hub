@@ -95,7 +95,7 @@ const GAME_REGISTRY = [
     nameEn: 'Avalon',
     emoji: '⚔️',
     mode: 'teams',
-    minPlayers: 5,
+    minPlayers: 1, // TEMP: lowered from 5 for solo/small testing
     maxPlayers: 12,
     status: 'live',
     supportsMidGameJoin: false,

@@ -614,6 +614,9 @@
         if (window.WerewordsUI && typeof window.WerewordsUI.onStateUpdate === 'function') {
           window.WerewordsUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
         }
+        if (window.FakinItUI && typeof window.FakinItUI.onStateUpdate === 'function') {
+          window.FakinItUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
+        }
 
         if (msg.lastAction && isActiveMe) {
           if (msg.lastAction.by !== state.you) {
@@ -734,6 +737,9 @@
     }
     if (window.WerewordsUI && typeof window.WerewordsUI.cleanup === 'function') {
       window.WerewordsUI.cleanup();
+    }
+    if (window.FakinItUI && typeof window.FakinItUI.cleanup === 'function') {
+      window.FakinItUI.cleanup();
     }
     clearTimeout(state.syncWatchdogTimer);
     state.syncWatchdogTimer = null;
@@ -1180,6 +1186,15 @@
         descriptionFa: 'با سوال بله و نه کلمه مخفی رو پیدا کن — مراقب گرگینه‌ها و مرلین باش!',
       };
     }
+    if (gameType === 'fakin-it') {
+      return {
+        id: 'fakin-it',
+        nameFa: 'تابلو نکن!',
+        nameEn: "Fakin' It",
+        emoji: '🕵️',
+        descriptionFa: 'همه همزمان یه حرکت حضوری انجام می‌دن جز جاسوس! کی داره از رو بقیه تقلید می‌کنه؟',
+      };
+    }
     return {
       id: gameType || 'headsup',
       nameFa: 'هدزآپ فارسی',
@@ -1541,6 +1556,14 @@
               maxPlayers: 16,
               descriptionFa: 'با سوال بله و نه کلمه مخفی رو پیدا کن — مراقب گرگینه‌ها و مرلین باش!',
             },
+            {
+              id: 'fakin-it',
+              nameFa: 'تابلو نکن!',
+              emoji: '🕵️',
+              minPlayers: 4,
+              maxPlayers: 16,
+              descriptionFa: 'همه همزمان یه حرکت حضوری انجام می‌دن جز جاسوس! کی داره از رو بقیه تقلید می‌کنه؟',
+            },
           ];
 
     if (!liveGames.some((g) => g.id === state.selectedHomeGame)) {
@@ -1585,6 +1608,8 @@
                     ? 'کف و سقف حبابی، سود ۲× روی شرط خودت و فینال گلدن بالز!'
                     : g.id === 'werewords-insider'
                     ? 'سوال بله و نه، گرگینه و مرلین!'
+                    : g.id === 'fakin-it'
+                    ? 'حرکت حضوری همزمان — کی داره تقلید می‌کنه؟'
                     : 'حدس کلمه فارسی روی پیشونی';
                 return `
                   <button
@@ -2056,6 +2081,13 @@
     ) {
       return window.WerewordsUI.render($app, getStopClockCtx());
     }
+    if (
+      state.room.settings.gameType === 'fakin-it' &&
+      window.FakinItUI &&
+      typeof window.FakinItUI.render === 'function'
+    ) {
+      return window.FakinItUI.render($app, getStopClockCtx());
+    }
     if (phase === 'turn_ready') return renderTurnReady();
     if (phase === 'turn_countdown') return renderTurnCountdown();
     if (phase === 'turn_active') return renderTurnActive();
@@ -2115,7 +2147,8 @@
     const isStopClock = settings.gameType === 'stop-clock';
     const isPublicGoods = settings.gameType === 'public-goods';
     const isWerewords = settings.gameType === 'werewords-insider';
-    const isTeamGame = !isStopClock && !isPublicGoods && !isWerewords;
+    const isFakinIt = settings.gameType === 'fakin-it';
+    const isTeamGame = !isStopClock && !isPublicGoods && !isWerewords && !isFakinIt;
     const scEliminateOvertime =
       typeof settings.scEliminateOvertime === 'boolean' ? settings.scEliminateOvertime : true;
     const pgRounds = [3, 5, 7].includes(Number(settings.pgRounds)) ? Number(settings.pgRounds) : 5;
@@ -2154,6 +2187,22 @@
       0,
       wwPlayerCount - 1 - wwEffectiveWolves - wwEffectiveMerlins
     );
+    // Fakin' It (تابلو نکن!) settings & live spy count preview
+    const fiRounds = [2, 3, 5].includes(Number(settings.fiRounds)) ? Number(settings.fiRounds) : 3;
+    const fiSpies =
+      settings.fiSpies === 'auto'
+        ? 'auto'
+        : [1, 2].includes(Number(settings.fiSpies))
+        ? Number(settings.fiSpies)
+        : 'auto';
+    const fiSpyKnowsGesture =
+      typeof settings.fiSpyKnowsGesture === 'boolean' ? settings.fiSpyKnowsGesture : true;
+    const fiPlayerCount = players.length;
+    const fiAutoSpies = fiPlayerCount >= 9 ? 2 : 1;
+    const fiRequestedSpies = fiSpies === 'auto' ? fiAutoSpies : fiSpies;
+    const fiMaxSpies = fiPlayerCount >= 4 ? Math.min(2, fiPlayerCount - 2) : Math.max(0, fiPlayerCount - 1);
+    const fiEffectiveSpies = fiMaxSpies > 0 ? Math.max(1, Math.min(fiRequestedSpies, fiMaxSpies)) : 0;
+    const fiEffectiveHonest = Math.max(0, fiPlayerCount - fiEffectiveSpies);
     const me = players.find((p) => p.id === state.you);
     const bluePlayers = players.filter((p) => p.team === 'blue');
     const redPlayers = players.filter((p) => p.team === 'red');
@@ -2487,6 +2536,81 @@
             </div>
           </section>
         `
+            : isFakinIt
+            ? `
+          <section class="card fi-rules-card">
+            <div class="card-title" style="margin-bottom: 8px;">
+              <span>📖 قوانین در ۲۰ ثانیه</span>
+              <span class="hub-pill-live">🕵️ تابلو نکن!</span>
+            </div>
+            <ol class="ww-rules-list">
+              <li>همه یه سوال مخفی می‌خونن جز <strong>جاسوس</strong>! سر شمارش ۳-۲-۱ همه همزمان حرکتش رو حضوری انجام می‌دن (انگشت، اشاره، دست بالا یا قیافه).</li>
+              <li>بلافاصله سوال واقعی روی همه گوشی‌ها باز می‌شه! جمع بازجویی می‌کنه کی مکث کرد یا الکی از رو بقیه تقلید کرد و رو گوشی رای می‌ده.</li>
+              <li>هر دور ۳ حرکت سریع داره: اگه مچ جاسوس گرفته شه صادق‌ها امتیاز می‌گیرن؛ اگه جاسوس قسر در بره امتیاز سنگین می‌بره!</li>
+            </ol>
+          </section>
+
+          <section class="card fi-lobby-card">
+            <div class="card-title">
+              <span>🕵️ تنظیمات تابلو نکن!</span>
+              ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
+            </div>
+
+            ${
+              fiPlayerCount < 4
+                ? `
+              <div class="ww-comp-pill warn">
+                ⚠️ برای شروع حداقل ۴ بازیکن لازمه (الان ${toFarsiDigits(fiPlayerCount)} نفر در اتاق هستن)
+              </div>
+            `
+                : `
+              <div class="ww-comp-pill ok">
+                🎭 ترکیب این دور (${toFarsiDigits(fiPlayerCount)} نفر):
+                ${toFarsiDigits(fiEffectiveSpies)} جاسوس • ${toFarsiDigits(fiEffectiveHonest)} بازیکن صادق • ${fiSpyKnowsGesture ? 'جاسوس نوع حرکت رو می‌دونه' : '🙈 حالت کور کامل'}
+              </div>
+            `
+            }
+
+            <label class="field-label">تعداد دورها (هر دور ۳ حرکت سریع)</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[2, 3, 5]
+                .map(
+                  (r) => `
+                <button class="seg-btn ${fiRounds === r ? 'active' : ''}" data-fi-rounds="${r}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(r)} دور
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label">تعداد جاسوس‌ها</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[
+                { val: 'auto', label: `خودکار (${toFarsiDigits(fiAutoSpies)})` },
+                { val: 1, label: '۱ جاسوس' },
+                { val: 2, label: '۲ جاسوس' },
+              ]
+                .map(
+                  (opt) => `
+                <button class="seg-btn ${String(fiSpies) === String(opt.val) ? 'active' : ''}" data-fi-spies="${opt.val}" ${!isHost ? 'disabled' : ''}>
+                  ${opt.label}
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <div class="toggle-row">
+              <div>
+                <div class="toggle-text">🕵️ جاسوس نوع حرکت رو بدونه</div>
+                <div class="toggle-sub">روشن: جاسوس می‌فهمه باید اشاره کنه یا انگشت نشون بده (ولی سوال رو نمی‌دونه) • خاموش: حالت کور! جاسوس حتی نوع حرکت رو هم نمی‌دونه!</div>
+              </div>
+              <label class="switch">
+                <input id="chk-fi-spy-gesture" type="checkbox" ${fiSpyKnowsGesture ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </section>
+        `
             : `
           <section class="card">
             <div class="card-title">
@@ -2557,7 +2681,7 @@
         ${
           isHost
             ? `<button id="btn-start-game" class="btn btn-green" style="min-height: 58px; font-size: 1.15rem;">
-                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : '🚀 شروع بازی!'}
+                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : '🚀 شروع بازی!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
                 ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) برای شروع بازی...
@@ -2754,6 +2878,33 @@
           })
         );
       });
+      // Fakin' It (تابلو نکن!) Lobby Settings
+      document.querySelectorAll('[data-fi-rounds]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { fiRounds: Number(btn.dataset.fiRounds) },
+          })
+        );
+      });
+      document.querySelectorAll('[data-fi-spies]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const raw = btn.dataset.fiSpies;
+          sendWS({
+            type: 'update_settings',
+            settings: { fiSpies: raw === 'auto' ? 'auto' : Number(raw) },
+          });
+        });
+      });
+      const chkFiSpyGesture = document.getElementById('chk-fi-spy-gesture');
+      if (chkFiSpyGesture) {
+        chkFiSpyGesture.addEventListener('change', (e) => {
+          sendWS({
+            type: 'update_settings',
+            settings: { fiSpyKnowsGesture: e.target.checked },
+          });
+        });
+      }
       document.getElementById('btn-start-game').addEventListener('click', () => {
         ensureAudio();
         state.showQr = false;

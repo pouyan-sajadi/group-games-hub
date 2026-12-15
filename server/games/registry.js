@@ -2,6 +2,7 @@ const { HeadsUpGame } = require('./headsup');
 const { StopClockGame } = require('./stop-clock');
 const { PublicGoodsGame } = require('./public-goods');
 const { WerewordsGame } = require('./werewords');
+const { FakinItGame } = require('./fakin-it');
 
 /**
  * Central catalog of all games in the Group Games Hub.
@@ -50,16 +51,16 @@ const GAME_REGISTRY = [
   },
   {
     id: 'fakin-it',
-    nameFa: 'تابلو نشو!',
-    nameEn: "Fakin' It (10p Living Room)",
+    nameFa: 'تابلو نکن!',
+    nameEn: "Fakin' It",
     emoji: '🕵️',
-    mode: 'living-room',
+    mode: 'ffa',
     minPlayers: 4,
-    maxPlayers: 10,
-    status: 'planned',
+    maxPlayers: 16,
+    status: 'live',
     supportsMidGameJoin: true,
-    descriptionFa: 'همه دستور مخفی می‌گیرن جز یک نفر! کی داره الکی ادای بقیه رو درمیاره؟',
-    create: null,
+    descriptionFa: 'همه همزمان یه حرکت حضوری انجام می‌دن جز جاسوس! کی داره از رو بقیه تقلید می‌کنه؟',
+    create: (room, broadcastFn, hooks) => new FakinItGame(room, broadcastFn, hooks),
   },
   {
     id: 'public-goods',

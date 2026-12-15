@@ -53,6 +53,10 @@ class Room {
       wwMerlins: 1, // 0 | 1 | 2
       wwQuestionMinutes: 2, // 1.5 | 2 | 3 | 4
       wwRounds: 3, // 1 | 2 | 3 | 5
+      // Fakin' It (تابلو نکن!) settings
+      fiRounds: 3, // 2 | 3 | 5
+      fiSpies: 'auto', // 'auto' | 1 | 2
+      fiSpyKnowsGesture: true, // boolean
     };
 
     this.players.set(hostPlayer.id, hostPlayer);
@@ -565,6 +569,20 @@ class Room {
     if (typeof patch.wwRounds === 'number' || typeof patch.wwRounds === 'string') {
       const r = Number(patch.wwRounds);
       if ([1, 2, 3, 5].includes(r)) this.settings.wwRounds = r;
+    }
+    // Fakin' It (تابلو نکن!) settings
+    if (typeof patch.fiRounds === 'number' || typeof patch.fiRounds === 'string') {
+      const r = Number(patch.fiRounds);
+      if ([2, 3, 5].includes(r)) this.settings.fiRounds = r;
+    }
+    if (patch.fiSpies === 'auto') {
+      this.settings.fiSpies = 'auto';
+    } else if (typeof patch.fiSpies === 'number' || typeof patch.fiSpies === 'string') {
+      const sp = Number(patch.fiSpies);
+      if ([1, 2].includes(sp)) this.settings.fiSpies = sp;
+    }
+    if (typeof patch.fiSpyKnowsGesture === 'boolean') {
+      this.settings.fiSpyKnowsGesture = patch.fiSpyKnowsGesture;
     }
 
     this.touch();

@@ -445,6 +445,55 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
           }
         }
         break;
+      // --- Fakin' It (تابلو نکن!) actions ---
+      case 'fi_ready':
+        if (typeof currentRoom.game.markReady === 'function') {
+          const res = currentRoom.game.markReady(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fi_start_countdown':
+        if (typeof currentRoom.game.startCountdown === 'function') {
+          const res = currentRoom.game.startCountdown(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fi_vote':
+        if (typeof currentRoom.game.submitVote === 'function') {
+          const res = currentRoom.game.submitVote(currentPlayerId, msg.targetId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fi_close_vote':
+        if (typeof currentRoom.game.closeVote === 'function') {
+          const res = currentRoom.game.closeVote(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fi_next_task':
+        if (typeof currentRoom.game.nextTask === 'function') {
+          const res = currentRoom.game.nextTask(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fi_next_round':
+        if (typeof currentRoom.game.nextRound === 'function') {
+          const res = currentRoom.game.nextRound(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
       default:
         break;
     }

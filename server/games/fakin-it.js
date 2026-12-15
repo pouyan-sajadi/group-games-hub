@@ -5,7 +5,7 @@ const {
   getGestureMeta,
 } = require('../../data/fakin-it-prompts');
 
-const MIN_PLAYERS = 4;
+const MIN_PLAYERS = 1; // TEMP: lowered from 4 for solo/small testing
 const MAX_PLAYERS = 16;
 const TASKS_PER_ROUND = 3;
 const COUNTDOWN_DURATION_MS = 3000;
@@ -340,7 +340,7 @@ class FakinItGame {
       }
     }
 
-    if (connectedIds.length < 3) {
+    if (connectedIds.length < MIN_PLAYERS) {
       this._enterGameOver();
       return;
     }
@@ -604,7 +604,7 @@ class FakinItGame {
         }
       }
 
-      const allSpiesCaught = this.caughtSpyIds.size >= this.spyIds.size;
+      const allSpiesCaught = this.spyIds.size > 0 && this.caughtSpyIds.size >= this.spyIds.size;
 
       // Record task summary
       this.roundTasksSummary.push({
@@ -722,7 +722,7 @@ class FakinItGame {
       accusedInnocentUsername: null,
     });
 
-    const allSpiesCaught = this.caughtSpyIds.size >= this.spyIds.size;
+    const allSpiesCaught = this.spyIds.size > 0 && this.caughtSpyIds.size >= this.spyIds.size;
 
     if (allSpiesCaught) {
       for (const pid of this.roundParticipantIds) {
@@ -971,7 +971,7 @@ class FakinItGame {
 
     if (this.phase === 'lobby' || this.phase === 'game_over') return;
 
-    if (this.roundParticipantIds.length < 3) {
+    if (this.roundParticipantIds.length < MIN_PLAYERS) {
       this._enterGameOver();
       return;
     }

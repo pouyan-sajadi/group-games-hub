@@ -55,7 +55,7 @@ const GAME_REGISTRY = [
     nameEn: "Fakin' It",
     emoji: '🕵️',
     mode: 'ffa',
-    minPlayers: 4,
+    minPlayers: 1, // TEMP: lowered from 4 for solo/small testing
     maxPlayers: 16,
     status: 'live',
     supportsMidGameJoin: true,

@@ -1560,7 +1560,7 @@
               id: 'fakin-it',
               nameFa: 'تابلو نکن!',
               emoji: '🕵️',
-              minPlayers: 4,
+              minPlayers: 1, // TEMP: lowered from 4 for solo/small testing
               maxPlayers: 16,
               descriptionFa: 'همه همزمان یه حرکت حضوری انجام می‌دن جز جاسوس! کی داره از رو بقیه تقلید می‌کنه؟',
             },
@@ -2557,10 +2557,10 @@
             </div>
 
             ${
-              fiPlayerCount < 4
+              fiPlayerCount < 1
                 ? `
               <div class="ww-comp-pill warn">
-                ⚠️ برای شروع حداقل ۴ بازیکن لازمه (الان ${toFarsiDigits(fiPlayerCount)} نفر در اتاق هستن)
+                ⚠️ برای شروع حداقل ۱ بازیکن لازمه (الان ${toFarsiDigits(fiPlayerCount)} نفر در اتاق هستن)
               </div>
             `
                 : `

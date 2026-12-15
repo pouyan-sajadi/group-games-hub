@@ -617,6 +617,9 @@
         if (window.FakinItUI && typeof window.FakinItUI.onStateUpdate === 'function') {
           window.FakinItUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
         }
+        if (window.AvalonUI && typeof window.AvalonUI.onStateUpdate === 'function') {
+          window.AvalonUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
+        }
 
         if (msg.lastAction && isActiveMe) {
           if (msg.lastAction.by !== state.you) {
@@ -740,6 +743,9 @@
     }
     if (window.FakinItUI && typeof window.FakinItUI.cleanup === 'function') {
       window.FakinItUI.cleanup();
+    }
+    if (window.AvalonUI && typeof window.AvalonUI.cleanup === 'function') {
+      window.AvalonUI.cleanup();
     }
     clearTimeout(state.syncWatchdogTimer);
     state.syncWatchdogTimer = null;
@@ -1195,6 +1201,15 @@
         descriptionFa: 'همه همزمان یه حرکت حضوری انجام می‌دن جز جاسوس! کی داره از رو بقیه تقلید می‌کنه؟',
       };
     }
+    if (gameType === 'avalon') {
+      return {
+        id: 'avalon',
+        nameFa: 'آوالون',
+        nameEn: 'Avalon',
+        emoji: '⚔️',
+        descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
+      };
+    }
     return {
       id: gameType || 'headsup',
       nameFa: 'هدزآپ فارسی',
@@ -1564,6 +1579,14 @@
               maxPlayers: 16,
               descriptionFa: 'همه همزمان یه حرکت حضوری انجام می‌دن جز جاسوس! کی داره از رو بقیه تقلید می‌کنه؟',
             },
+            {
+              id: 'avalon',
+              nameFa: 'آوالون',
+              emoji: '⚔️',
+              minPlayers: 5,
+              maxPlayers: 12,
+              descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
+            },
           ];
 
     if (!liveGames.some((g) => g.id === state.selectedHomeGame)) {
@@ -1610,6 +1633,8 @@
                     ? 'سوال بله و نه، گرگینه و مرلین!'
                     : g.id === 'fakin-it'
                     ? 'حرکت حضوری همزمان — کی داره تقلید می‌کنه؟'
+                    : g.id === 'avalon'
+                    ? 'نقش‌مخفی خوب و بد، ماموریت و شکار مرلین!'
                     : 'حدس کلمه فارسی روی پیشونی';
                 return `
                   <button
@@ -2088,6 +2113,13 @@
     ) {
       return window.FakinItUI.render($app, getStopClockCtx());
     }
+    if (
+      state.room.settings.gameType === 'avalon' &&
+      window.AvalonUI &&
+      typeof window.AvalonUI.render === 'function'
+    ) {
+      return window.AvalonUI.render($app, getStopClockCtx());
+    }
     if (phase === 'turn_ready') return renderTurnReady();
     if (phase === 'turn_countdown') return renderTurnCountdown();
     if (phase === 'turn_active') return renderTurnActive();
@@ -2148,7 +2180,8 @@
     const isPublicGoods = settings.gameType === 'public-goods';
     const isWerewords = settings.gameType === 'werewords-insider';
     const isFakinIt = settings.gameType === 'fakin-it';
-    const isTeamGame = !isStopClock && !isPublicGoods && !isWerewords && !isFakinIt;
+    const isAvalon = settings.gameType === 'avalon';
+    const isTeamGame = !isStopClock && !isPublicGoods && !isWerewords && !isFakinIt && !isAvalon;
     const scEliminateOvertime =
       typeof settings.scEliminateOvertime === 'boolean' ? settings.scEliminateOvertime : true;
     const pgRounds = [3, 5, 7].includes(Number(settings.pgRounds)) ? Number(settings.pgRounds) : 5;
@@ -2203,6 +2236,48 @@
     const fiMaxSpies = fiPlayerCount >= 4 ? Math.min(2, fiPlayerCount - 2) : Math.max(0, fiPlayerCount - 1);
     const fiEffectiveSpies = fiMaxSpies > 0 ? Math.max(1, Math.min(fiRequestedSpies, fiMaxSpies)) : 0;
     const fiEffectiveHonest = Math.max(0, fiPlayerCount - fiEffectiveSpies);
+    // Avalon (آوالون) settings & live official role composition preview (5-12p)
+    const avPercivalMorgana =
+      typeof settings.avPercivalMorgana === 'boolean' ? settings.avPercivalMorgana : true;
+    const avMordred = typeof settings.avMordred === 'boolean' ? settings.avMordred : false;
+    const avOberon = typeof settings.avOberon === 'boolean' ? settings.avOberon : false;
+    const avPlayerCount = players.length;
+    const AV_CONFIGS = {
+      5: { good: 3, evil: 2, quests: [2, 3, 2, 3, 3], twoFails: false },
+      6: { good: 4, evil: 2, quests: [2, 3, 4, 3, 4], twoFails: false },
+      7: { good: 4, evil: 3, quests: [2, 3, 3, 4, 4], twoFails: true },
+      8: { good: 5, evil: 3, quests: [3, 4, 4, 5, 5], twoFails: true },
+      9: { good: 6, evil: 3, quests: [3, 4, 4, 5, 5], twoFails: true },
+      10: { good: 6, evil: 4, quests: [3, 4, 4, 5, 5], twoFails: true },
+      11: { good: 7, evil: 4, quests: [3, 4, 5, 6, 5], twoFails: true },
+      12: { good: 8, evil: 4, quests: [4, 4, 5, 6, 6], twoFails: true },
+    };
+    const avCfg = AV_CONFIGS[avPlayerCount] || null;
+    const avGoodRoles = avCfg ? ['🧙‍♂️ مرلین'] : [];
+    const avEvilRoles = avCfg ? ['🗡️ قاتل'] : [];
+    const avSkippedNotes = [];
+    if (avCfg) {
+      if (avPercivalMorgana) {
+        if (avGoodRoles.length < avCfg.good && avEvilRoles.length < avCfg.evil) {
+          avGoodRoles.push('🛡️ پرسیوال');
+          avEvilRoles.push('🔮 مورگانا');
+        } else {
+          avSkippedNotes.push('پرسیوال و مورگانا');
+        }
+      }
+      if (avMordred) {
+        if (avEvilRoles.length < avCfg.evil) avEvilRoles.push('🖤 موردرد');
+        else avSkippedNotes.push('موردرد');
+      }
+      if (avOberon) {
+        if (avEvilRoles.length < avCfg.evil) avEvilRoles.push('👁️ اوبرون');
+        else avSkippedNotes.push('اوبرون');
+      }
+      const remGood = Math.max(0, avCfg.good - avGoodRoles.length);
+      const remEvil = Math.max(0, avCfg.evil - avEvilRoles.length);
+      if (remGood > 0) avGoodRoles.push(`${toFarsiDigits(remGood)}× ⚔️ شوالیه`);
+      if (remEvil > 0) avEvilRoles.push(`${toFarsiDigits(remEvil)}× 😈 خادم`);
+    }
     const me = players.find((p) => p.id === state.you);
     const bluePlayers = players.filter((p) => p.team === 'blue');
     const redPlayers = players.filter((p) => p.team === 'red');
@@ -2611,6 +2686,91 @@
             </div>
           </section>
         `
+            : isAvalon
+            ? `
+          <section class="card av-rules-card">
+            <div class="card-title" style="margin-bottom: 8px;">
+              <span>📖 قوانین در ۲۰ ثانیه</span>
+              <span class="hub-pill-live">⚔️ آوالون</span>
+            </div>
+            <ol class="ww-rules-list">
+              <li>نیازی به چشم بستن نیست! گوشی به هر بازیکن نقشش (<strong>🔵 تیم خوب</strong> یا <strong>🔴 تیم بد</strong>) و اطلاعات شبش رو مخفیانه نشون می‌ده.</li>
+              <li>هر دور یک <strong>رهبر</strong> تیم ماموریت رو پیشنهاد می‌ده و همه همزمان رای تایید/رد می‌دن (۵ رد متوالی = برد تیم بد!). بعد اعضای تیم مخفیانه کارت موفقیت یا خرابکاری می‌ذارن.</li>
+              <li>هر تیم ۳ ماموریت ببره برنده‌ست — اما اگه تیم خوب ۳ ماموریت ببره، <strong>🗡️ قاتل</strong> یه شانس آخر داره که <strong>🧙‍♂️ مرلین</strong> رو شکار کنه و بازی رو بدزده!</li>
+            </ol>
+          </section>
+
+          <section class="card av-lobby-card">
+            <div class="card-title">
+              <span>⚔️ تنظیمات آوالون</span>
+              ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
+            </div>
+
+            ${
+              avPlayerCount < 5
+                ? `
+              <div class="ww-comp-pill warn">
+                ⚠️ برای شروع آوالون حداقل ۵ بازیکن لازمه (الان ${toFarsiDigits(avPlayerCount)} نفر در اتاق هستن)
+              </div>
+            `
+                : avPlayerCount > 12
+                ? `
+              <div class="ww-comp-pill warn">
+                ⚠️ حداکثر ظرفیت آوالون ۱۲ نفره (الان ${toFarsiDigits(avPlayerCount)} نفر در اتاق هستن)
+              </div>
+            `
+                : `
+              <div class="ww-comp-pill ok av-comp-box">
+                <div>🎭 ترکیب ${toFarsiDigits(avPlayerCount)} نفر: <strong>🔵 ${toFarsiDigits(avCfg.good)} خوب</strong> در برابر <strong>🔴 ${toFarsiDigits(avCfg.evil)} بد</strong></div>
+                <div class="av-comp-roles">🔵 ${avGoodRoles.join(' • ')}</div>
+                <div class="av-comp-roles">🔴 ${avEvilRoles.join(' • ')}</div>
+                <div class="av-comp-quests">
+                  ⚔️ ظرفیت ماموریت‌ها: ${avCfg.quests.map((q) => toFarsiDigits(q)).join(' - ')}
+                  ${avCfg.twoFails ? ' • ماموریت ۴: ۲×❌ برای شکست' : ''}
+                </div>
+                ${
+                  avSkippedNotes.length > 0
+                    ? `<div class="av-comp-skip">ℹ️ در بازی ${toFarsiDigits(avPlayerCount)} نفره ظرفیت تیم بد پر شده و این نقش‌ها وارد نمی‌شن: ${avSkippedNotes.join('، ')}</div>`
+                    : ''
+                }
+              </div>
+            `
+            }
+
+            <div class="toggle-row">
+              <div>
+                <div class="toggle-text">🛡️ پرسیوال + 🔮 مورگانا</div>
+                <div class="toggle-sub">پرسیوال مرلین و مورگانا رو می‌بینه ولی نمی‌دونه کدوم واقعیه! (پیشنهادشده)</div>
+              </div>
+              <label class="switch">
+                <input id="chk-av-percival-morgana" type="checkbox" ${avPercivalMorgana ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row" style="margin-top: 6px;">
+              <div>
+                <div class="toggle-text">🖤 موردرد (تیم بد)</div>
+                <div class="toggle-sub">از چشم مرلین کاملاً پنهانه! مناسب بازی‌های ۷ نفره به بالا</div>
+              </div>
+              <label class="switch">
+                <input id="chk-av-mordred" type="checkbox" ${avMordred ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="toggle-row" style="margin-top: 6px;">
+              <div>
+                <div class="toggle-text">👁️ اوبرون (تیم بد)</div>
+                <div class="toggle-sub">هم‌تیمی‌های تیم بدش رو نمی‌شناسه و اونا هم نمی‌شناسنش (ولی مرلین می‌بینتش!)</div>
+              </div>
+              <label class="switch">
+                <input id="chk-av-oberon" type="checkbox" ${avOberon ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </section>
+        `
             : `
           <section class="card">
             <div class="card-title">
@@ -2681,7 +2841,7 @@
         ${
           isHost
             ? `<button id="btn-start-game" class="btn btn-green" style="min-height: 58px; font-size: 1.15rem;">
-                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : '🚀 شروع بازی!'}
+                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : '🚀 شروع بازی!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
                 ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) برای شروع بازی...
@@ -2902,6 +3062,34 @@
           sendWS({
             type: 'update_settings',
             settings: { fiSpyKnowsGesture: e.target.checked },
+          });
+        });
+      }
+      // Avalon (آوالون) Lobby Settings
+      const chkAvPm = document.getElementById('chk-av-percival-morgana');
+      if (chkAvPm) {
+        chkAvPm.addEventListener('change', (e) => {
+          sendWS({
+            type: 'update_settings',
+            settings: { avPercivalMorgana: e.target.checked },
+          });
+        });
+      }
+      const chkAvMordred = document.getElementById('chk-av-mordred');
+      if (chkAvMordred) {
+        chkAvMordred.addEventListener('change', (e) => {
+          sendWS({
+            type: 'update_settings',
+            settings: { avMordred: e.target.checked },
+          });
+        });
+      }
+      const chkAvOberon = document.getElementById('chk-av-oberon');
+      if (chkAvOberon) {
+        chkAvOberon.addEventListener('change', (e) => {
+          sendWS({
+            type: 'update_settings',
+            settings: { avOberon: e.target.checked },
           });
         });
       }

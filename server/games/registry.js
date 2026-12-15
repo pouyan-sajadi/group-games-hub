@@ -3,6 +3,7 @@ const { StopClockGame } = require('./stop-clock');
 const { PublicGoodsGame } = require('./public-goods');
 const { WerewordsGame } = require('./werewords');
 const { FakinItGame } = require('./fakin-it');
+const { AvalonGame } = require('./avalon');
 
 /**
  * Central catalog of all games in the Group Games Hub.
@@ -91,15 +92,15 @@ const GAME_REGISTRY = [
   {
     id: 'avalon',
     nameFa: 'آوالون',
-    nameEn: 'Avalon Mobile',
+    nameEn: 'Avalon',
     emoji: '⚔️',
-    mode: 'social-deduction',
+    mode: 'teams',
     minPlayers: 5,
-    maxPlayers: 10,
-    status: 'planned',
+    maxPlayers: 12,
+    status: 'live',
     supportsMidGameJoin: false,
-    descriptionFa: 'نسخه موبایلی و سریع بازی نقش‌مخفی آوالون با رای‌گیری، ماموریت و نقش‌های کلاسیک!',
-    create: null,
+    descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
+    create: (room, broadcastFn, hooks) => new AvalonGame(room, broadcastFn, hooks),
   },
 ];
 

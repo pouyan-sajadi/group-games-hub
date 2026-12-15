@@ -494,6 +494,111 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
           }
         }
         break;
+      // --- Avalon (آوالون) actions ---
+      case 'av_ready':
+        if (typeof currentRoom.game.markReady === 'function') {
+          const res = currentRoom.game.markReady(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_start_quests':
+        if (typeof currentRoom.game.startQuests === 'function') {
+          const res = currentRoom.game.startQuests(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_toggle_pick':
+        if (typeof currentRoom.game.togglePick === 'function') {
+          const res = currentRoom.game.togglePick(currentPlayerId, msg.targetId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_submit_team':
+        if (typeof currentRoom.game.submitTeam === 'function') {
+          const res = currentRoom.game.submitTeam(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_skip_leader':
+        if (typeof currentRoom.game.skipLeader === 'function') {
+          const res = currentRoom.game.skipLeader(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_team_vote':
+        if (typeof currentRoom.game.submitTeamVote === 'function') {
+          const res = currentRoom.game.submitTeamVote(currentPlayerId, msg.vote);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_close_vote':
+        if (typeof currentRoom.game.closeVote === 'function') {
+          const res = currentRoom.game.closeVote(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_after_vote':
+        if (typeof currentRoom.game.continueAfterVote === 'function') {
+          const res = currentRoom.game.continueAfterVote(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_quest_card':
+        if (typeof currentRoom.game.submitQuestCard === 'function') {
+          const res = currentRoom.game.submitQuestCard(currentPlayerId, msg.card);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_force_quest':
+        if (typeof currentRoom.game.forceCompleteQuest === 'function') {
+          const res = currentRoom.game.forceCompleteQuest(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_next_quest':
+        if (typeof currentRoom.game.nextQuest === 'function') {
+          const res = currentRoom.game.nextQuest(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_assassin_preview':
+        if (typeof currentRoom.game.previewAssassinate === 'function') {
+          const res = currentRoom.game.previewAssassinate(currentPlayerId, msg.targetId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'av_assassinate':
+        if (typeof currentRoom.game.submitAssassinate === 'function') {
+          const res = currentRoom.game.submitAssassinate(currentPlayerId, msg.targetId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
       default:
         break;
     }

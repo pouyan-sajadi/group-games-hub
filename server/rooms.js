@@ -57,6 +57,10 @@ class Room {
       fiRounds: 3, // 2 | 3 | 5
       fiSpies: 'auto', // 'auto' | 1 | 2
       fiSpyKnowsGesture: true, // boolean
+      // Avalon (آوالون) settings
+      avPercivalMorgana: true, // boolean
+      avMordred: false, // boolean
+      avOberon: false, // boolean
     };
 
     this.players.set(hostPlayer.id, hostPlayer);
@@ -583,6 +587,16 @@ class Room {
     }
     if (typeof patch.fiSpyKnowsGesture === 'boolean') {
       this.settings.fiSpyKnowsGesture = patch.fiSpyKnowsGesture;
+    }
+    // Avalon (آوالون) settings
+    if (typeof patch.avPercivalMorgana === 'boolean') {
+      this.settings.avPercivalMorgana = patch.avPercivalMorgana;
+    }
+    if (typeof patch.avMordred === 'boolean') {
+      this.settings.avMordred = patch.avMordred;
+    }
+    if (typeof patch.avOberon === 'boolean') {
+      this.settings.avOberon = patch.avOberon;
     }
 
     this.touch();

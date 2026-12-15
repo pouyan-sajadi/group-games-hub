@@ -60,6 +60,7 @@ class StopClockGame {
     this.roundNumber = 0;
     this.targetSeconds = null;
     this.previousTargetSeconds = null;
+    this.eliminateOvertime = true;
 
     // playerId -> { id, username, alive, totalPenalty, roundsSurvived, eliminatedRound }
     this.playersState = new Map();
@@ -179,6 +180,8 @@ class StopClockGame {
     this.roundNumber = 1;
     this.targetSeconds = null;
     this.previousTargetSeconds = null;
+    const s = this.room.settings || {};
+    this.eliminateOvertime = s.scEliminateOvertime !== false;
 
     this.playersState.clear();
     this.readySet.clear();
@@ -303,8 +306,13 @@ class StopClockGame {
 
     let finalElapsedMs = serverElapsedMs;
     if (typeof clientElapsedMs === 'number' && Number.isFinite(clientElapsedMs)) {
-      if (Math.abs(clientElapsedMs - serverElapsedMs) <= 1500) {
-        finalElapsedMs = Math.max(0, Math.min(this.maxDurationMs, Math.round(clientElapsedMs)));
+      const roundedClient = Math.round(clientElapsedMs);
+      if (
+        roundedClient >= 0 &&
+        roundedClient <= serverElapsedMs &&
+        serverElapsedMs - roundedClient <= 350
+      ) {
+        finalElapsedMs = Math.min(this.maxDurationMs, roundedClient);
       }
     }
 
@@ -363,6 +371,7 @@ class StopClockGame {
         absDiffSec,
         overTime,
         didNotHit,
+        tieRand: Math.random(),
         eliminatedThisRound: false,
         eliminationReason: null,
       };
@@ -383,15 +392,46 @@ class StopClockGame {
     let eliminationMode = 'none'; // 'overtime' | 'worst_leaderboard' | 'all_bust_worst' | 'solo'
     let worstEliminatedUsername = null;
 
+    const pickWorstOnLeaderboard = () => {
+      const sortedWorstFirst = [...evaluated].sort(
+        (a, b) =>
+          b.ps.totalPenalty - a.ps.totalPenalty ||
+          b.absDiffSec - a.absDiffSec ||
+          Number(b.didNotHit) - Number(a.didNotHit) ||
+          a.ps.roundsSurvived - b.ps.roundsSurvived ||
+          b.tieRand - a.tieRand
+      );
+      return sortedWorstFirst[0] || null;
+    };
+
     if (evaluated.length <= 1) {
       // 1-player solo testing mode: never auto-eliminate the solo tester
       eliminationMode = 'solo';
       for (const e of evaluated) {
-        if (!e.overTime) e.ps.roundsSurvived += 1;
+        if (!e.overTime || !this.eliminateOvertime) e.ps.roundsSurvived += 1;
         survivorIds.push(e.playerId);
       }
+    } else if (!this.eliminateOvertime) {
+      // Fair Penalty-Only Mode: overtime is NOT an instant elimination;
+      // only the single worst player at the bottom of the cumulative penalty leaderboard is eliminated.
+      eliminationMode = 'worst_leaderboard';
+      const worst = pickWorstOnLeaderboard();
+      worstEliminatedUsername = worst ? worst.username : null;
+
+      for (const e of evaluated) {
+        if (worst && e.playerId === worst.playerId) {
+          e.ps.alive = false;
+          e.ps.eliminatedRound = this.roundNumber;
+          e.eliminatedThisRound = true;
+          e.eliminationReason = 'worst_leaderboard';
+          eliminatedIds.push(e.playerId);
+        } else {
+          e.ps.roundsSurvived += 1;
+          survivorIds.push(e.playerId);
+        }
+      }
     } else if (overTimeEntries.length > 0 && onTimeEntries.length > 0) {
-      // One or more players busted while at least one survived on time -> over-time players eliminate
+      // Classic Hardcore: one or more players busted while at least one survived on time -> over-time players eliminate
       eliminationMode = 'overtime';
       for (const e of evaluated) {
         if (e.overTime) {
@@ -406,18 +446,10 @@ class StopClockGame {
         }
       }
     } else {
-      // Either everyone stayed on time OR everyone busted ->
+      // Classic Hardcore: either everyone stayed on time OR everyone busted ->
       // Eliminate the single player at the very end of the leaderboard (worst cumulative penalty / worst time)
       eliminationMode = allBusted ? 'all_bust_worst' : 'worst_leaderboard';
-      const sortedWorstFirst = [...evaluated].sort(
-        (a, b) =>
-          b.ps.totalPenalty - a.ps.totalPenalty ||
-          b.absDiffSec - a.absDiffSec ||
-          Number(b.didNotHit) - Number(a.didNotHit) ||
-          a.ps.roundsSurvived - b.ps.roundsSurvived ||
-          b.username.localeCompare(a.username)
-      );
-      const worst = sortedWorstFirst[0];
+      const worst = pickWorstOnLeaderboard();
       worstEliminatedUsername = worst ? worst.username : null;
 
       for (const e of evaluated) {
@@ -449,6 +481,13 @@ class StopClockGame {
         totalPenaltyAfter: e.ps.totalPenalty,
       }))
       .sort((a, b) => {
+        if (!this.eliminateOvertime) {
+          return (
+            a.absDiffSec - b.absDiffSec ||
+            Number(a.didNotHit) - Number(b.didNotHit) ||
+            a.elapsedMs - b.elapsedMs
+          );
+        }
         if (a.overTime !== b.overTime) return a.overTime ? 1 : -1;
         if (!a.overTime) {
           return a.absDiffSec - b.absDiffSec || a.elapsedMs - b.elapsedMs;
@@ -458,12 +497,13 @@ class StopClockGame {
       });
 
     const remainingAlive = this._getAlivePlayers();
-    const canFinishGame = this.initialPlayerCount >= 2 && remainingAlive.length === 1;
+    const canFinishGame = this.initialPlayerCount >= 2 && remainingAlive.length <= 1;
 
     this.lastRoundResult = {
       roundNumber: this.roundNumber,
       targetSeconds: this.targetSeconds,
       maxDurationSec,
+      eliminateOvertime: this.eliminateOvertime,
       allBusted,
       eliminationMode,
       worstEliminatedUsername,
@@ -547,7 +587,7 @@ class StopClockGame {
       const rp = this.room.players.get(p.id);
       const playerStart = (rp && rp.joinedGameAt) || startedAt;
       const secondsPlayed = Math.max(0, Math.round((endedAt - playerStart) / 1000));
-      const isWinner = Boolean(this.winnerId && p.id === this.winnerId);
+      const isWinner = Boolean(ranking.length >= 2 && this.winnerId && p.id === this.winnerId);
       const score = Math.max(0, p.roundsSurvived * 100 - Math.round(p.totalPenalty * 10));
       return {
         playerId: p.id,
@@ -633,6 +673,7 @@ class StopClockGame {
     this.roundNumber = 0;
     this.targetSeconds = null;
     this.previousTargetSeconds = null;
+    this.eliminateOvertime = (this.room.settings || {}).scEliminateOvertime !== false;
     this.playersState.clear();
     this.readySet.clear();
     this.roundHits.clear();
@@ -658,6 +699,7 @@ class StopClockGame {
       roundNumber: this.roundNumber,
       targetSeconds: this.targetSeconds,
       previousTargetSeconds: this.previousTargetSeconds,
+      eliminateOvertime: this.eliminateOvertime,
       initialPlayerCount: this.initialPlayerCount,
       roundStartedAt: this.roundStartedAt,
       roundEndsAt: this.roundEndsAt,

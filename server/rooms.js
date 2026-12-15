@@ -40,6 +40,8 @@ class Room {
       roundsPerPlayer: 1,
       category: 'choice', // 'choice' | 'mix' | categoryId
       showWordToOthers: true,
+      // Stop Clock (ساعت مخفی) settings
+      scEliminateOvertime: true,
       // Public Goods & Golden Balls settings
       pgRounds: 5, // 3 | 5 | 7
       pgRoundDuration: 60, // 60 | 120 | 0 (no limit)
@@ -524,6 +526,9 @@ class Room {
     }
     if (typeof patch.showWordToOthers === 'boolean') {
       this.settings.showWordToOthers = patch.showWordToOthers;
+    }
+    if (typeof patch.scEliminateOvertime === 'boolean') {
+      this.settings.scEliminateOvertime = patch.scEliminateOvertime;
     }
     if (typeof patch.pgRounds === 'number' || typeof patch.pgRounds === 'string') {
       const r = Number(patch.pgRounds);

@@ -243,8 +243,12 @@
       if (g.phase === 'round_reveal' && g.lastRoundResult) {
         const res = g.lastRoundResult;
         const myRes = (res.results || []).find((r) => r.playerId === nextState.you);
+        const elimOvertime = res.eliminateOvertime !== false;
         if (myRes) {
-          playScSound(ctx, myRes.eliminatedThisRound || myRes.overTime ? 'bust' : 'survive');
+          playScSound(
+            ctx,
+            myRes.eliminatedThisRound || (elimOvertime && myRes.overTime) ? 'bust' : 'survive'
+          );
         } else {
           playScSound(ctx, 'tick');
         }
@@ -462,6 +466,13 @@
     }
   }
 
+  function renderModePillHtml(eliminateOvertime) {
+    if (eliminateOvertime === false) {
+      return '<span class="pill" style="font-size:0.78rem; padding:4px 10px; border-color:rgba(16,185,129,0.45); color:#a7f3d0;">⚖️ حالت منصفانه (فقط اختلاف زمان)</span>';
+    }
+    return '<span class="pill" style="font-size:0.78rem; padding:4px 10px; border-color:rgba(244,63,94,0.45); color:#fecdd3;">💥 حذف با رد زمان</span>';
+  }
+
   // --- Phase 1: Round Setup ---
   function renderRoundSetup(container, ctx) {
     sc.latestCtx = ctx;
@@ -473,10 +484,11 @@
     const prevT = g.previousTargetSeconds;
     const aliveList = g.aliveRanking || [];
     const eliminatedList = g.eliminatedList || [];
+    const elimOvertime = g.eliminateOvertime !== false;
 
     const roomCode = (state.room && state.room.code) || '';
     const prevKey = prevT !== null && prevT !== undefined ? String(prevT) : 'none';
-    const setupKey = `${roomCode}:${g.roundNumber}:round_setup:${isHost}:${Boolean(g.viewerAlive)}:${prevKey}`;
+    const setupKey = `${roomCode}:${g.roundNumber}:round_setup:${isHost}:${Boolean(g.viewerAlive)}:${prevKey}:${elimOvertime}`;
     const existingRoot = container.querySelector('#sc-setup-root');
 
     if (sc.renderedKey === setupKey && existingRoot) {
@@ -495,8 +507,11 @@
             ? ctx.renderRoomTopControls(`<span id="sc-conn-slot">${ctx.renderConnectionPill()}</span>`)
             : ''
         }
-        <div class="row" style="justify-content: space-between;">
-          <span class="pill">⏱️ دور ${toFarsiDigits(g.roundNumber)}</span>
+        <div class="row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+          <div class="row" style="gap: 8px; flex-wrap: wrap;">
+            <span class="pill">⏱️ دور ${toFarsiDigits(g.roundNumber)}</span>
+            ${renderModePillHtml(elimOvertime)}
+          </div>
           ${isHost ? '<button id="btn-sc-back-lobby" class="btn btn-danger btn-sm">لابی</button>' : ''}
         </div>
 
@@ -862,7 +877,11 @@
                 <span>استاپ!</span>
               </button>
               <div class="sc-stop-hint">
-                قبل از <strong>${toFarsiDigits(g.targetSeconds)} ثانیه</strong> بزن — دیر بزنی حذف می‌شی!
+                ${
+                  g.eliminateOvertime === false
+                    ? `نزدیک‌ترین زمان به <strong>${toFarsiDigits(g.targetSeconds)} ثانیه</strong> رو بزن — کمترین اختلاف می‌بره!`
+                    : `قبل از <strong>${toFarsiDigits(g.targetSeconds)} ثانیه</strong> بزن — دیر بزنی حذف می‌شی!`
+                }
               </div>
             </div>
           `
@@ -918,11 +937,17 @@
     const isHost = state.you === state.room.hostId;
     const aliveRanking = g.aliveRanking || [];
     const eliminatedList = g.eliminatedList || [];
+    const elimOvertime = res.eliminateOvertime !== false;
 
     let bannerClass = 'sc-banner-safe';
     let bannerText = '👏 دور تمرینی ثبت شد!';
 
-    if (res.eliminationMode === 'worst_leaderboard') {
+    if (!elimOvertime && res.eliminationMode === 'worst_leaderboard') {
+      bannerClass = res.canFinishGame ? 'sc-banner-win' : 'sc-banner-elim';
+      bannerText = `📉 <span dir="ltr">@${escapeHtml(res.worstEliminatedUsername)}</span> با بیشترین مجموع اختلاف حذف شد!${
+        res.canFinishGame ? ' 🏆 قهرمان مشخص شد!' : ''
+      }`;
+    } else if (res.eliminationMode === 'worst_leaderboard') {
       bannerClass = res.canFinishGame ? 'sc-banner-win' : 'sc-banner-elim';
       bannerText = `📉 همه به‌موقع زدن! <span dir="ltr">@${escapeHtml(res.worstEliminatedUsername)}</span> در انتهای جدول (بدترین زمان) حذف شد!${
         res.canFinishGame ? ' 🏆 قهرمان مشخص شد!' : ''
@@ -947,8 +972,11 @@
             ? ctx.renderRoomTopControls(ctx.renderConnectionPill())
             : ''
         }
-        <div class="row" style="justify-content: space-between;">
-          <span class="pill">📊 نتایج دور ${toFarsiDigits(res.roundNumber)}</span>
+        <div class="row" style="justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+          <div class="row" style="gap: 8px; flex-wrap: wrap;">
+            <span class="pill">📊 نتایج دور ${toFarsiDigits(res.roundNumber)}</span>
+            ${renderModePillHtml(elimOvertime)}
+          </div>
           <span class="pill">🎯 هدف: ${toFarsiDigits(res.targetSeconds)}ث</span>
         </div>
 
@@ -969,13 +997,39 @@
               .map((r, idx) => {
                 const isMe = r.playerId === state.you;
                 const isElim = Boolean(r.eliminatedThisRound);
-                const rowCls = isElim || r.overTime ? 'busted' : idx === 0 ? 'best' : 'safe';
+                const rowCls = !elimOvertime
+                  ? isElim
+                    ? 'busted'
+                    : idx === 0
+                    ? 'best'
+                    : 'safe'
+                  : isElim || r.overTime
+                  ? 'busted'
+                  : idx === 0
+                  ? 'best'
+                  : 'safe';
                 const timeText = r.didNotHit
                   ? 'وقت تموم شد'
                   : `${formatSecFa(r.elapsedSec, toFarsiDigits)} ثانیه`;
 
                 let diffText = '';
-                if (!r.overTime) {
+                if (!elimOvertime) {
+                  let deltaLabel = '';
+                  if (r.didNotHit) {
+                    deltaLabel = `نزد (+${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه)`;
+                  } else if (r.absDiffSec === 0 && !r.overTime) {
+                    deltaLabel = 'دقیقاً روی زمان! 🎯';
+                  } else if (!r.overTime) {
+                    deltaLabel = `${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه زودتر`;
+                  } else if (r.signedDiffSec === 0) {
+                    deltaLabel = 'چند میلی‌ثانیه دیرتر';
+                  } else {
+                    deltaLabel = `+${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه دیرتر`;
+                  }
+                  diffText = isElim
+                    ? `${deltaLabel} • 📉 انتهای جدول — حذف!`
+                    : `${deltaLabel} • ✅ ماندگار`;
+                } else if (!r.overTime) {
                   const baseEarly =
                     r.absDiffSec === 0
                       ? 'دقیقاً روی زمان! 🎯'
@@ -990,17 +1044,23 @@
                     ? 'چند میلی‌ثانیه دیرتر'
                     : `+${formatSecFa(r.absDiffSec, toFarsiDigits)} ثانیه دیرتر`;
                   if (r.eliminationReason === 'all_bust_worst') {
-                    diffText = `${baseLate} 💥 جان سالم به در نبرد (انتهای جدول — حذف!)`;
+                    diffText = `${baseLate} 💥 انتهای جدول — حذف!`;
                   } else if (isElim) {
-                    diffText = `${baseLate} 💥 جان سالم به در نبرد — حذف!`;
+                    diffText = `${baseLate} 💥 حذف!`;
                   } else if (res.eliminationMode === 'all_bust_worst') {
-                    diffText = `${baseLate} 💥 جان سالم به در نبرد (ادامه می‌دهد)`;
+                    diffText = `${baseLate} 💥 از زمان رد شد (شانس آورد و ادامه می‌ده!)`;
                   } else {
-                    diffText = `${baseLate} 💥 جان سالم به در نبرد`;
+                    diffText = `${baseLate} 💥 از زمان رد شد`;
                   }
                 }
 
-                const leadIcon = isElim
+                const leadIcon = !elimOvertime
+                  ? isElim
+                    ? '📉 '
+                    : idx === 0
+                    ? '🎯 '
+                    : '✅ '
+                  : isElim
                   ? r.eliminationReason === 'worst_leaderboard'
                     ? '📉 '
                     : '💥 '

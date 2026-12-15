@@ -2116,6 +2116,8 @@
     const isPublicGoods = settings.gameType === 'public-goods';
     const isWerewords = settings.gameType === 'werewords-insider';
     const isTeamGame = !isStopClock && !isPublicGoods && !isWerewords;
+    const scEliminateOvertime =
+      typeof settings.scEliminateOvertime === 'boolean' ? settings.scEliminateOvertime : true;
     const pgRounds = [3, 5, 7].includes(Number(settings.pgRounds)) ? Number(settings.pgRounds) : 5;
     const pgRoundDuration = [0, 60, 120].includes(Number(settings.pgRoundDuration))
       ? Number(settings.pgRoundDuration)
@@ -2268,15 +2270,40 @@
             ? `
           <section class="card sc-lobby-card">
             <div class="card-title" style="margin-bottom: 8px;">
-              <span>⏱️ ساعت مخفی (Stop Clock)</span>
-              <span class="hub-pill-live">حذفی • آزاد</span>
+              <span>⏱️ تنظیمات ساعت مخفی (Stop Clock)</span>
+              ${
+                !isHost
+                  ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>'
+                  : '<span class="hub-pill-live">حذفی • آزاد</span>'
+              }
             </div>
             <p class="sc-lobby-desc">
-              هر دور میزبان یک زمان به ثانیه انتخاب می‌کنه. ساعت مخفی می‌شه و باید تو ذهنت بشماری و قبل از رسیدن به صفر دکمه <strong>استاپ</strong> رو بزنی!
+              هر دور میزبان یک زمان به ثانیه انتخاب می‌کنه. ساعت مخفی می‌شه و باید تو ذهنت بشماری و نزدیک‌ترین لحظه به صفر دکمه <strong>استاپ</strong> رو بزنی!
             </p>
+
+            <div class="toggle-row" style="margin-bottom: 12px;">
+              <div>
+                <div class="toggle-text">💥 حذف خودکار با رد شدن از زمان</div>
+                <div class="toggle-sub">روشن: هر کی بعد از زمان بزنه مستقیم حذف می‌شه • خاموش: رد شدن فقط مثل زود زدن به جریمه اضافه می‌شه و هر دور نفر آخر جدول حذف می‌شه</div>
+              </div>
+              <label class="switch">
+                <input id="chk-sc-elim-overtime" type="checkbox" ${scEliminateOvertime ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+
             <div class="sc-lobby-rules">
-              <div class="sc-lobby-rule-item">💥 هر کی دیرتر از زمان بزنه حذف می‌شه!</div>
-              <div class="sc-lobby-rule-item">📉 اگه همه به‌موقع بزنن، نفر آخر جدول (بدترین زمان) حذف می‌شه!</div>
+              ${
+                scEliminateOvertime
+                  ? `
+                <div class="sc-lobby-rule-item">💥 هر کی دیرتر از زمان بزنه مستقیم حذف می‌شه!</div>
+                <div class="sc-lobby-rule-item">📉 اگه همه به‌موقع بزنن (یا همه رد شن)، نفر آخر جدول حذف می‌شه!</div>
+              `
+                  : `
+                <div class="sc-lobby-rule-item">⚖️ حالت منصفانه: رد شدن از زمان حذف مستقیم نداره — فقط اختلافش به جریمه اضافه می‌شه!</div>
+                <div class="sc-lobby-rule-item">📉 هر دور فقط نفر آخر جدول (بیشترین مجموع اختلاف) حذف می‌شه!</div>
+              `
+              }
               <div class="sc-lobby-rule-item">🔔 هر کی دکمه رو بزنه، شمارنده روی صفحه بقیه بالا می‌ره تا فشار بیشتر بشه!</div>
               <div class="sc-lobby-rule-item">🏆 هر دور میزبان زمان جدید می‌ده تا آخرین بازمانده قهرمان بشه!</div>
             </div>
@@ -2648,6 +2675,12 @@
       if (chkShowOthers) {
         chkShowOthers.addEventListener('change', (e) => {
           sendWS({ type: 'update_settings', settings: { showWordToOthers: e.target.checked } });
+        });
+      }
+      const chkScElimOvertime = document.getElementById('chk-sc-elim-overtime');
+      if (chkScElimOvertime) {
+        chkScElimOvertime.addEventListener('change', (e) => {
+          sendWS({ type: 'update_settings', settings: { scEliminateOvertime: e.target.checked } });
         });
       }
       // Public Goods & Golden Balls Lobby Settings

@@ -79,6 +79,10 @@
     games: [],
     connected: false,
     autoRejoining: false,
+    autoRejoinSource: null, // 'storage' | 'url' | null
+    sessionReplaced: false,
+    lastServerMsgAt: 0,
+    syncWatchdogTimer: null,
     ws: null,
     reconnectTimer: null,
     serverOffsetMs: 0,
@@ -470,6 +474,10 @@
 
     ws.addEventListener('open', () => {
       state.connected = true;
+      state.sessionReplaced = false;
+      state.lastServerMsgAt = Date.now();
+      clearTimeout(state.syncWatchdogTimer);
+      state.syncWatchdogTimer = null;
       updateConnectionIndicators();
       if (onOpenCallback) {
         onOpenCallback();
@@ -484,6 +492,12 @@
     });
 
     ws.addEventListener('message', (ev) => {
+      state.lastServerMsgAt = Date.now();
+      if (state.syncWatchdogTimer) {
+        clearTimeout(state.syncWatchdogTimer);
+        state.syncWatchdogTimer = null;
+      }
+
       let msg;
       try {
         msg = JSON.parse(ev.data);
@@ -491,16 +505,35 @@
         return;
       }
 
+      if (msg.type === 'session_replaced') {
+        state.sessionReplaced = true;
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+        clearTimeout(state.syncWatchdogTimer);
+        state.syncWatchdogTimer = null;
+        clearRoomSession();
+        showToast(msg.message || 'نشست شما در تب یا دستگاه دیگری باز شد.');
+        leaveToHome(true);
+        return;
+      }
+
       if (msg.type === 'error') {
         if (msg.code === 'ROOM_NOT_FOUND' && state.autoRejoining) {
+          const source = state.autoRejoinSource;
           state.autoRejoining = false;
+          state.autoRejoinSource = null;
           clearRoomSession();
           if (location.pathname.startsWith('/room/')) {
             setRouteUrl('/', { replace: true });
           }
+          // H9: Explicit /room/<code> invite link shows a clear toast; silent storage auto-rejoin stays quiet
+          if (source === 'url') {
+            showToast(msg.message || 'اتاقی با این کد پیدا نشد یا بسته شده!');
+          }
           return;
         }
         state.autoRejoining = false;
+        state.autoRejoinSource = null;
         showToast(msg.message || 'خطایی رخ داد');
         return;
       }
@@ -516,7 +549,9 @@
         const wasAutoRejoining = state.autoRejoining;
         const wasInRoom = state.view === 'room';
         state.autoRejoining = false;
+        state.autoRejoinSource = null;
         const prevPhase = state.game ? state.game.phase : null;
+        const prevHostId = state.room ? state.room.hostId : null;
         if (typeof msg.serverTime === 'number') {
           state.serverOffsetMs = msg.serverTime - Date.now();
         }
@@ -533,6 +568,17 @@
         state.view = 'room';
 
         saveRoomSession(state.room.code);
+
+        // Notify immediately if Host role was transferred to this player!
+        if (
+          wasInRoom &&
+          prevHostId &&
+          prevHostId !== state.you &&
+          state.room &&
+          state.room.hostId === state.you
+        ) {
+          showToast('👑 شما الان میزبان اتاق شدید!');
+        }
 
         // Push clean room URL when entering from Home; replace on updates/rejoins
         const roomUrl = `/room/${encodeURIComponent(state.room.code)}`;
@@ -584,14 +630,77 @@
     });
 
     ws.addEventListener('close', () => {
+      if (state.ws !== ws) return;
       state.connected = false;
+      clearTimeout(state.syncWatchdogTimer);
+      state.syncWatchdogTimer = null;
       updateConnectionIndicators();
-      if (state.view === 'room' && state.room) {
+      if (!state.sessionReplaced && state.view === 'room' && state.room) {
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = setTimeout(() => connectWS(), 1800);
       }
     });
   }
+
+  // Mobile Safari / Foreground Wakeup Sync: detects zombie sockets and forces instant state resync
+  function syncOnWakeup() {
+    if (state.sessionReplaced || state.view !== 'room' || !state.room || !state.room.code) return;
+
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+      if (state.ws) {
+        const stale = state.ws;
+        state.ws = null;
+        try {
+          stale.close();
+        } catch (_) {}
+      }
+      state.connected = false;
+      updateConnectionIndicators();
+      connectWS();
+      return;
+    }
+
+    const syncSentAt = Date.now();
+    try {
+      state.ws.send(JSON.stringify({ type: 'ping_sync' }));
+    } catch (_) {
+      const stale = state.ws;
+      state.ws = null;
+      try {
+        stale.close();
+      } catch (_2) {}
+      state.connected = false;
+      updateConnectionIndicators();
+      connectWS();
+      return;
+    }
+
+    clearTimeout(state.syncWatchdogTimer);
+    state.syncWatchdogTimer = setTimeout(() => {
+      state.syncWatchdogTimer = null;
+      if (state.sessionReplaced || state.view !== 'room' || !state.room) return;
+      if (state.lastServerMsgAt >= syncSentAt) return;
+      // Zombie socket detected (e.g., iOS Safari after screen lock) -> force reconnect + rejoin!
+      const dead = state.ws;
+      state.ws = null;
+      state.connected = false;
+      updateConnectionIndicators();
+      if (dead) {
+        try {
+          dead.close();
+        } catch (_) {}
+      }
+      connectWS();
+    }, 2200);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) syncOnWakeup();
+  });
+  window.addEventListener('pageshow', () => syncOnWakeup());
+  window.addEventListener('online', () => syncOnWakeup());
 
   function sendWS(payload) {
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -626,6 +735,8 @@
     if (window.WerewordsUI && typeof window.WerewordsUI.cleanup === 'function') {
       window.WerewordsUI.cleanup();
     }
+    clearTimeout(state.syncWatchdogTimer);
+    state.syncWatchdogTimer = null;
     clearRoomSession();
     state.showQr = false;
     state.showGameSwitcher = false;
@@ -1054,10 +1165,10 @@
     if (gameType === 'public-goods') {
       return {
         id: 'public-goods',
-        nameFa: 'صندوق مشترک و گلدن بالز',
-        nameEn: 'Public Goods & Golden Balls',
+        nameFa: 'صندوق حبابی و گلدن بالز',
+        nameEn: 'Bubble Pot & Golden Balls',
         emoji: '💰',
-        descriptionFa: 'با ۲۰ سکه شروع کن! هدف صندوق هر دور بر اساس کل سکه‌های جمع بالا می‌ره؛ همکاری کن یا حرص بزن، و در آخر فینال تقسیم یا دزدی!',
+        descriptionFa: 'با ۲۰ سکه شروع کن! اگه کل صندوق بین کف و سقف بمونه سکه‌هات ۲× می‌شه؛ کم باشه مالیات رکود روی ۰ و زیاد باشه حباب می‌ترکه — آخرش فینال تقسیم یا دزدی!',
       };
     }
     if (gameType === 'werewords-insider') {
@@ -1078,12 +1189,77 @@
     };
   }
 
+  function getHostUsername() {
+    if (!state.room || !Array.isArray(state.room.players)) return 'میزبان';
+    const host = state.room.players.find((p) => p.id === state.room.hostId);
+    return (host && (host.username || host.name)) || 'میزبان';
+  }
+
+  function renderHostBadgeHtml() {
+    if (!state.room) return '';
+    if (state.you === state.room.hostId) {
+      return '<span class="host-badge host-badge-self">👑 شما میزبان هستید</span>';
+    }
+    return `<span class="host-badge host-badge-other">👑 میزبان: <span dir="ltr">@${escapeHtml(getHostUsername())}</span></span>`;
+  }
+
+  function patchHostSlot(root = document) {
+    const slot = root && typeof root.querySelector === 'function' ? root.querySelector('#gg-host-slot') : null;
+    if (!slot) return;
+    const html = renderHostBadgeHtml();
+    if (slot.innerHTML !== html) slot.innerHTML = html;
+  }
+
+  function confirmAndGoHome() {
+    if (
+      state.view === 'room' &&
+      state.room &&
+      state.game &&
+      state.game.phase !== 'lobby' &&
+      state.game.phase !== 'game_over'
+    ) {
+      const ok = window.confirm(
+        'بازی هنوز در جریانه! بری صفحه اصلی؟ (هر وقت بخوای می‌تونی با همین نام کاربری برگردی تو اتاق)'
+      );
+      if (!ok) return;
+    }
+    leaveToHome();
+  }
+
+  function renderRoomTopControls(extraRightHtml = '') {
+    return `
+      <div class="room-top-bar">
+        <button id="btn-gg-home" type="button" class="btn-home-pill">🏠 صفحه اصلی</button>
+        <div class="room-top-bar-right">
+          <span id="gg-host-slot">${renderHostBadgeHtml()}</span>
+          ${extraRightHtml}
+        </div>
+      </div>
+    `;
+  }
+
+  function bindRoomTopControls(root = document) {
+    const homeBtn =
+      root && typeof root.querySelector === 'function'
+        ? root.querySelector('#btn-gg-home')
+        : document.getElementById('btn-gg-home');
+    if (homeBtn) {
+      homeBtn.addEventListener('click', () => confirmAndGoHome());
+    }
+  }
+
   function getStopClockCtx() {
     return {
       state,
       sendWS,
       toFarsiDigits,
       escapeHtml,
+      getHostUsername,
+      renderHostBadgeHtml,
+      renderRoomTopControls,
+      bindRoomTopControls,
+      patchHostSlot,
+      confirmAndGoHome,
       renderConnectionPill,
       renderLateJoinOverlays,
       bindLateJoinHandlers,
@@ -1351,11 +1527,11 @@
             },
             {
               id: 'public-goods',
-              nameFa: 'صندوق مشترک و گلدن بالز',
+              nameFa: 'صندوق حبابی و گلدن بالز',
               emoji: '💰',
               minPlayers: 2,
               maxPlayers: 16,
-              descriptionFa: 'با ۲۰ سکه شروع کن! هدف پویا بر اساس کل سکه‌های جمع و در آخر فینال تقسیم یا دزدی!',
+              descriptionFa: 'کف و سقف حبابی، سود ۲× روی شرط خودت، مالیات رکود روی ۰ و فینال تقسیم یا دزدی!',
             },
             {
               id: 'werewords-insider',
@@ -1406,7 +1582,7 @@
                   g.id === 'stop-clock'
                     ? 'شمارش معکوس پنهان و حذفی'
                     : g.id === 'public-goods'
-                    ? 'صندوق مشترک، اعتماد یا خیانت و فینال تقسیم یا دزدی!'
+                    ? 'کف و سقف حبابی، سود ۲× روی شرط خودت و فینال گلدن بالز!'
                     : g.id === 'werewords-insider'
                     ? 'سوال بله و نه، گرگینه و مرلین!'
                     : 'حدس کلمه فارسی روی پیشونی';
@@ -1541,7 +1717,10 @@
     $app.innerHTML = `
       <main class="screen">
         <div class="row" style="justify-content: space-between;">
-          <button id="btn-profile-back" class="btn btn-secondary btn-sm">→ بازگشت</button>
+          <div class="row" style="gap: 6px;">
+            <button id="btn-profile-back" class="btn btn-secondary btn-sm">→ بازگشت</button>
+            <button id="btn-profile-home" type="button" class="btn-home-pill">🏠 صفحه اصلی</button>
+          </div>
           <span style="font-weight: 800; font-size: 1.02rem;">👤 پروفایل بازیکن</span>
         </div>
 
@@ -1643,6 +1822,10 @@
     document.getElementById('btn-profile-back').addEventListener('click', () => {
       goBackOrHome();
     });
+    const profHomeBtn = document.getElementById('btn-profile-home');
+    if (profHomeBtn) {
+      profHomeBtn.addEventListener('click', () => navigateHome());
+    }
   }
 
   // --- Solo Mode Screens (100% Preserved) ---
@@ -1951,9 +2134,9 @@
         ? Number(settings.wwWerewolves)
         : 'auto';
     const wwMerlins = [0, 1, 2].includes(Number(settings.wwMerlins)) ? Number(settings.wwMerlins) : 1;
-    const wwQuestionMinutes = [3, 4, 5, 6].includes(Number(settings.wwQuestionMinutes))
+    const wwQuestionMinutes = [1.5, 2, 3, 4].includes(Number(settings.wwQuestionMinutes))
       ? Number(settings.wwQuestionMinutes)
-      : 4;
+      : 2;
     const wwRounds = [1, 2, 3, 5].includes(Number(settings.wwRounds)) ? Number(settings.wwRounds) : 3;
     const wwPlayerCount = players.length;
     const wwAutoWolves =
@@ -1989,16 +2172,17 @@
 
     $app.innerHTML = `
       <main class="screen">
+        ${renderRoomTopControls(renderConnectionPill())}
+
         <div class="row" style="justify-content: space-between;">
-          <button id="btn-leave-room" class="btn btn-danger btn-sm">خروج</button>
-          <div class="row" style="gap: 8px;">
-            ${renderConnectionPill()}
-            ${
-              isHost
-                ? '<button id="btn-open-switcher" class="btn btn-secondary btn-sm">🎮 تغییر بازی</button>'
-                : `<span style="font-weight: 800; color: #cbd5e1; font-size:0.9rem;">${escapeHtml(currentGame.emoji)} ${escapeHtml(currentGame.nameFa)}</span>`
-            }
-          </div>
+          <span style="font-weight: 800; color: #e2e8f0; font-size:0.95rem;">
+            ${escapeHtml(currentGame.emoji)} ${escapeHtml(currentGame.nameFa)}
+          </span>
+          ${
+            isHost
+              ? '<button id="btn-open-switcher" class="btn btn-secondary btn-sm">🎮 تغییر بازی</button>'
+              : ''
+          }
         </div>
 
         <div class="room-code-box">
@@ -2102,11 +2286,11 @@
             ? `
           <section class="card pg-lobby-card">
             <div class="card-title">
-              <span>💰 تنظیمات صندوق مشترک و گلدن بالز</span>
+              <span>💰 تنظیمات صندوق حبابی و گلدن بالز</span>
               ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
             </div>
             <p class="pg-lobby-desc">
-              همه با <strong>۲۰ سکه اولیه</strong> شروع می‌کنن! هر دور هدف صندوق به‌صورت پویا بر اساس <strong>کل سکه‌های جمع</strong> تعیین می‌شه — اگه صندوق پُر شه دو برابر می‌شه و اگه بسوزه سکه‌هایی که گذاشتی از بین می‌ره!
+              همه با <strong>۲۰ سکه اولیه</strong> شروع می‌کنن! هر دور یک <strong>کف و سقف پویا</strong> داره: اگه کل صندوق تو ناحیه طلایی بیفته شرط خودت <strong>۲×</strong> می‌شه! زیر کف بره هر کی <strong>۰</strong> گذاشته <strong>۲۰٪ مالیات رکود</strong> می‌ده، از سقف هم رد شه <strong>حباب می‌ترکه</strong>!
             </p>
 
             <label class="field-label">تعداد دورهای صندوق</label>
@@ -2253,11 +2437,11 @@
 
             <label class="field-label">زمان پرسش و پاسخ</label>
             <div class="seg-group" style="margin-bottom: 14px;">
-              ${[3, 4, 5, 6]
+              ${[1.5, 2, 3, 4]
                 .map(
                   (m) => `
                 <button class="seg-btn ${wwQuestionMinutes === m ? 'active' : ''}" data-ww-minutes="${m}" ${!isHost ? 'disabled' : ''}>
-                  ${toFarsiDigits(m)} دقیقه
+                  ${m === 1.5 ? '۱:۳۰ دقیقه' : `${toFarsiDigits(m)} دقیقه`}
                 </button>`
                 )
                 .join('')}
@@ -2349,14 +2533,14 @@
                 ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : '🚀 شروع بازی!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
-                ⏳ منتظر شروع بازی توسط میزبان...
+                ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) برای شروع بازی...
               </div>`
         }
       </main>
       ${renderGameSwitcherModal()}
     `;
 
-    document.getElementById('btn-leave-room').addEventListener('click', () => leaveToHome());
+    bindRoomTopControls();
 
     document.getElementById('btn-copy-link').addEventListener('click', async () => {
       try {
@@ -2573,11 +2757,12 @@
   function renderScoreHeader() {
     const { settings } = state.room;
     const { scores, turnIndex, totalTurns } = state.game;
+    const topControls = renderRoomTopControls(renderConnectionPill());
     if (settings.mode === 'teams') {
       return `
-        <div class="row" style="justify-content: space-between; font-size:0.84rem; color:var(--text-muted); font-weight:700;">
-          <span>نوبت ${toFarsiDigits(turnIndex + 1)} از ${toFarsiDigits(totalTurns)}</span>
-          ${renderConnectionPill()}
+        ${topControls}
+        <div class="row" style="justify-content: center; font-size:0.84rem; color:var(--text-muted); font-weight:700;">
+          <span>🎯 نوبت ${toFarsiDigits(turnIndex + 1)} از ${toFarsiDigits(totalTurns)}</span>
         </div>
         <div class="score-strip">
           <div class="team-score-pill blue">
@@ -2592,9 +2777,9 @@
       `;
     }
     return `
-      <div class="row" style="justify-content: space-between; font-size:0.86rem; color:#cbd5e1; font-weight:700;">
+      ${topControls}
+      <div class="row" style="justify-content: center; font-size:0.86rem; color:#cbd5e1; font-weight:700;">
         <span>🏆 نوبت ${toFarsiDigits(turnIndex + 1)} از ${toFarsiDigits(totalTurns)}</span>
-        ${renderConnectionPill()}
       </div>
     `;
   }
@@ -2704,6 +2889,7 @@
       </main>
     `;
 
+    bindRoomTopControls();
     bindLateJoinHandlers();
 
     const invertChk = document.getElementById('chk-invert-multi');
@@ -2798,6 +2984,7 @@
       </main>
     `;
 
+    bindRoomTopControls();
     bindLateJoinHandlers();
   }
 
@@ -2916,6 +3103,7 @@
       </main>
     `;
 
+    bindRoomTopControls();
     bindLateJoinHandlers();
 
     document.getElementById('btn-remote-correct').addEventListener('click', () => {
@@ -2995,12 +3183,13 @@
                 ${isLastTurn ? '🏆 دیدن نتیجه نهایی' : '⬅️ نوبت نفر بعدی'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
-                ⏳ منتظر رفتن به نوبت بعدی...
+                ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) یا <span dir="ltr">@${escapeHtml(g.activePlayerName)}</span> برای رفتن به نوبت بعدی...
               </div>`
         }
       </main>
     `;
 
+    bindRoomTopControls();
     bindLateJoinHandlers();
 
     const nextLog = document.querySelector('.word-log[data-summary-log="multi"]');
@@ -3064,9 +3253,7 @@
 
     $app.innerHTML = `
       <main class="screen">
-        <div class="row" style="justify-content: flex-end;">
-          ${renderConnectionPill()}
-        </div>
+        ${renderRoomTopControls(renderConnectionPill())}
 
         <div class="spotlight ${winnerClass}">
           <div style="font-size: 2.8rem;">🏆</div>
@@ -3114,7 +3301,7 @@
         `
             : `
           <div class="card" style="text-align:center; color:#cbd5e1; font-weight:700;">
-            منتظر میزبان برای شروع دور جدید...
+            ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) برای شروع دور جدید...
           </div>
         `
         }
@@ -3122,6 +3309,7 @@
       </main>
     `;
 
+    bindRoomTopControls();
     const againBtn = document.getElementById('btn-play-again');
     if (againBtn) {
       againBtn.addEventListener('click', () => sendWS({ type: 'back_to_lobby' }));
@@ -3161,6 +3349,7 @@
     if (startRoute.type !== 'home') {
       if (startRoute.type === 'room') {
         state.autoRejoining = true;
+        state.autoRejoinSource = 'url';
         state.joinCode = startRoute.code;
         state.view = 'home';
         render();
@@ -3183,6 +3372,7 @@
     const savedSession = loadRoomSession();
     if (savedSession && savedSession.username === state.username && savedSession.roomCode) {
       state.autoRejoining = true;
+      state.autoRejoinSource = 'storage';
       sendWS({
         type: 'join_room',
         code: savedSession.roomCode,

@@ -1,6 +1,12 @@
 const STARTING_COINS = 20;
 const BAILOUT_FLOOR = 5;
 const LATE_JOIN_MIN_COINS = 10;
+const INITIAL_FLOOR_PERCENT = 0.35;
+const INITIAL_CEILING_PERCENT = 0.70;
+
+function roundPct(p) {
+  return Math.round(Number(p) * 100) / 100;
+}
 
 function computeMedian(values) {
   if (!Array.isArray(values) || values.length === 0) return 0;
@@ -10,14 +16,38 @@ function computeMedian(values) {
   return Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
-function getTargetPercent(roundNumber, totalRounds) {
-  const total = Math.max(1, Number(totalRounds) || 5);
-  const round = Math.max(1, Math.min(total, Number(roundNumber) || 1));
-  if (total === 1) return 0.5;
-  return Math.round(35 + ((round - 1) * 30) / (total - 1)) / 100;
+/**
+ * Adaptive Bubble Pot window shift based on the previous round's outcome.
+ */
+function adaptWindowPercents(floorPercent, ceilingPercent, lastOutcome) {
+  let f = roundPct(floorPercent);
+  let c = roundPct(ceilingPercent);
+
+  if (lastOutcome === 'under_floor') {
+    f = Math.max(0.25, roundPct(f - 0.05));
+    c = Math.max(roundPct(f + 0.25), roundPct(c - 0.05));
+  } else if (lastOutcome === 'bubble_burst') {
+    c = Math.max(roundPct(f + 0.22), roundPct(c - 0.05));
+  } else if (lastOutcome === 'sweet_spot') {
+    f = Math.min(0.48, roundPct(f + 0.03));
+    c = Math.max(roundPct(f + 0.22), roundPct(c - 0.03));
+  }
+
+  return {
+    floorPercent: roundPct(f),
+    ceilingPercent: roundPct(c),
+  };
 }
 
-function getRoundConfig(roundNumber, totalRounds, totalRoomCoins, activeCount, twistsEnabled) {
+function getRoundConfig(
+  roundNumber,
+  totalRounds,
+  totalRoomCoins,
+  activeCount,
+  twistsEnabled,
+  floorPercent = INITIAL_FLOOR_PERCENT,
+  ceilingPercent = INITIAL_CEILING_PERCENT
+) {
   const N = Math.max(1, Number(activeCount) || 1);
   const total = Math.max(1, Number(totalRounds) || 5);
   const round = Math.max(1, Number(roundNumber) || 1);
@@ -26,23 +56,30 @@ function getRoundConfig(roundNumber, totalRounds, totalRoomCoins, activeCount, t
 
   const isAuditRound = Boolean(twists && round === Math.ceil(total / 2));
   const isGoldenPotRound = Boolean(twists && total >= 3 && round === total);
-
   const multiplier = isGoldenPotRound ? 2.5 : 2;
-  const targetPercent = getTargetPercent(round, total);
-  const targetPercentInt = Math.round(targetPercent * 100);
-  const threshold = Math.max(1, Math.round(roomCoins * targetPercent));
+
+  const fPct = roundPct(floorPercent);
+  const cPct = roundPct(ceilingPercent);
+  const floorPercentInt = Math.round(fPct * 100);
+  const ceilingPercentInt = Math.round(cPct * 100);
+
+  const floorCoins = Math.max(1, Math.round(roomCoins * fPct));
+  const ceilingCoins = Math.max(floorCoins + 1, Math.round(roomCoins * cPct));
 
   return {
     roundNumber: round,
     totalRounds: total,
     participantCount: N,
     totalRoomCoins: roomCoins,
-    targetPercent,
-    targetPercentInt,
+    floorPercent: fPct,
+    ceilingPercent: cPct,
+    floorPercentInt,
+    ceilingPercentInt,
+    floorCoins,
+    ceilingCoins,
     isAuditRound,
     isGoldenPotRound,
     multiplier,
-    threshold,
   };
 }
 
@@ -68,17 +105,22 @@ class PublicGoodsGame {
     this.roundEndsAt = null;
     this.roundTimer = null;
 
+    // Adaptive Bubble Pot window state
+    this.floorPercent = INITIAL_FLOOR_PERCENT;
+    this.ceilingPercent = INITIAL_CEILING_PERCENT;
+    this.lastOutcome = null; // 'sweet_spot' | 'under_floor' | 'bubble_burst' | null
+
     // playerId -> { id, username, bankroll, totalDonated, roundsPlayed, joinedRound, active }
     this.playersState = new Map();
 
-    // Active round state
+    // Active round state (locked at round start; late joiners wait for next pot round!)
     this.roundParticipantIds = [];
     this.roundStartBankrolls = new Map(); // playerId -> bankroll at start of this round
     this.roundTotalRoomCoins = 0;
     this.roundBailoutPlayers = []; // { playerId, username }[]
     this.contributions = new Map(); // playerId -> { amount, autoDefaulted, lockedAt }
 
-    // Last revealed pot round (raw + sanitized views built in getStateForPlayer)
+    // Last revealed pot round
     this.lastPotResult = null;
     this._lastPotPrivateByPlayer = new Map();
     this.roundHistory = [];
@@ -130,7 +172,7 @@ class PublicGoodsGame {
     return sum;
   }
 
-  _getLeaderboard() {
+  _getLeaderboardInternal() {
     return Array.from(this.playersState.values())
       .map((ps) => {
         const rp = this.room.players.get(ps.id);
@@ -155,6 +197,24 @@ class PublicGoodsGame {
       );
   }
 
+  _serializeLeaderboard(ranked, includePrivateStats) {
+    return ranked.map((p) => {
+      const entry = {
+        id: p.id,
+        username: p.username,
+        bankroll: p.bankroll,
+        roundsPlayed: p.roundsPlayed,
+        active: p.active,
+        connected: p.connected,
+        isHost: p.isHost,
+      };
+      if (includePrivateStats) {
+        entry.totalDonated = p.totalDonated;
+      }
+      return entry;
+    });
+  }
+
   startGame() {
     this.clearTimers();
     const players = this.room.getActivePlayers();
@@ -174,6 +234,10 @@ class PublicGoodsGame {
     this.gameStartedAt = Date.now();
     this.gameCompletedEmitted = false;
     this.roundNumber = 0;
+    this.floorPercent = INITIAL_FLOOR_PERCENT;
+    this.ceilingPercent = INITIAL_CEILING_PERCENT;
+    this.lastOutcome = null;
+
     this.playersState.clear();
     this.roundParticipantIds = [];
     this.roundStartBankrolls.clear();
@@ -211,6 +275,21 @@ class PublicGoodsGame {
 
   _startPotRound(roundNum) {
     this.clearTimers();
+
+    // Adapt Bubble Pot window for round >= 2 based on previous round outcome
+    if (roundNum === 1) {
+      this.floorPercent = INITIAL_FLOOR_PERCENT;
+      this.ceilingPercent = INITIAL_CEILING_PERCENT;
+    } else if (this.lastOutcome) {
+      const adapted = adaptWindowPercents(
+        this.floorPercent,
+        this.ceilingPercent,
+        this.lastOutcome
+      );
+      this.floorPercent = adapted.floorPercent;
+      this.ceilingPercent = adapted.ceilingPercent;
+    }
+
     this.phase = 'pot_contribute';
     this.roundNumber = roundNum;
     this.contributions.clear();
@@ -319,7 +398,9 @@ class PublicGoodsGame {
       this.totalRounds,
       totalRoomCoins,
       N,
-      this.twistsEnabled
+      this.twistsEnabled,
+      this.floorPercent,
+      this.ceilingPercent
     );
 
     const rows = participantIds.map((pid) => {
@@ -347,21 +428,58 @@ class PublicGoodsGame {
     });
 
     const totalPot = rows.reduce((sum, r) => sum + r.donated, 0);
-    const potSucceeded = totalPot >= cfg.threshold;
-    const multipliedPot = potSucceeded ? Math.round(totalPot * cfg.multiplier) : 0;
-    const sharePerPlayer = potSucceeded ? Math.round((totalPot * cfg.multiplier) / N) : 0;
+    const potPercent = totalRoomCoins > 0 ? Math.round((totalPot / totalRoomCoins) * 100) : 0;
+
+    let outcome = 'sweet_spot';
+    if (totalPot < cfg.floorCoins) {
+      outcome = 'under_floor';
+    } else if (totalPot > cfg.ceilingCoins) {
+      outcome = 'bubble_burst';
+    }
+    const potSucceeded = outcome === 'sweet_spot';
 
     this._lastPotPrivateByPlayer.clear();
+    let totalPayout = 0;
+    let totalStagnationTax = 0;
+    let stagnationTaxedCount = 0;
 
     for (const r of rows) {
-      const newBankroll = r.kept + sharePerPlayer;
-      const netDelta = newBankroll - r.startingBankroll; // === sharePerPlayer - donated
+      let payout = 0;
+      let stagnationTax = 0;
+      let newBankroll = r.kept;
+
+      if (outcome === 'sweet_spot') {
+        payout = Math.round(r.donated * cfg.multiplier);
+        newBankroll = r.kept + payout;
+      } else if (outcome === 'under_floor') {
+        if (r.donated === 0) {
+          stagnationTax =
+            r.startingBankroll > 0
+              ? Math.min(r.startingBankroll, Math.max(2, Math.round(r.startingBankroll * 0.2)))
+              : 0;
+          newBankroll = r.startingBankroll - stagnationTax;
+          if (stagnationTax > 0) {
+            totalStagnationTax += stagnationTax;
+            stagnationTaxedCount += 1;
+          }
+        } else {
+          newBankroll = r.kept;
+        }
+      } else {
+        // bubble_burst: donated coins burn, NO stagnation tax on 0-donors!
+        newBankroll = r.kept;
+      }
+
+      const netDelta = newBankroll - r.startingBankroll;
       const donatedPct =
         r.startingBankroll > 0 ? Math.round((r.donated / r.startingBankroll) * 100) : 0;
 
+      r.payout = payout;
+      r.stagnationTax = stagnationTax;
       r.newBankroll = newBankroll;
       r.netDelta = netDelta;
       r.donatedPct = donatedPct;
+      totalPayout += payout;
 
       if (r.ps) {
         r.ps.username = r.username;
@@ -375,14 +493,15 @@ class PublicGoodsGame {
         donated: r.donated,
         donatedPct: r.donatedPct,
         kept: r.kept,
-        sharePerPlayer,
+        payout: r.payout,
+        stagnationTax: r.stagnationTax,
         newBankroll: r.newBankroll,
         netDelta: r.netDelta,
         autoDefaulted: r.autoDefaulted,
       });
     }
 
-    // Privacy-respecting reveals
+    // Privacy-respecting reveals (NO anonymous distribution card!)
     let stingiest = null;
     if (this.revealMode === 'stingiest') {
       const minDonated = Math.min(...rows.map((r) => r.donated));
@@ -417,29 +536,38 @@ class PublicGoodsGame {
           donated: r.donated,
           donatedPct: r.donatedPct,
           kept: r.kept,
-          sharePerPlayer,
+          payout: r.payout,
+          stagnationTax: r.stagnationTax,
           newBankroll: r.newBankroll,
           netDelta: r.netDelta,
           autoDefaulted: r.autoDefaulted,
         }));
     }
 
+    this.lastOutcome = outcome;
+
     this.lastPotResult = {
       roundNumber: cfg.roundNumber,
       totalRounds: cfg.totalRounds,
       participantCount: N,
       totalRoomCoins: cfg.totalRoomCoins,
-      targetPercent: cfg.targetPercent,
-      targetPercentInt: cfg.targetPercentInt,
-      threshold: cfg.threshold,
+      floorPercent: cfg.floorPercent,
+      ceilingPercent: cfg.ceilingPercent,
+      floorPercentInt: cfg.floorPercentInt,
+      ceilingPercentInt: cfg.ceilingPercentInt,
+      floorCoins: cfg.floorCoins,
+      ceilingCoins: cfg.ceilingCoins,
       multiplier: cfg.multiplier,
       isAuditRound: cfg.isAuditRound,
       isGoldenPotRound: cfg.isGoldenPotRound,
       revealMode: this.revealMode,
+      outcome,
       totalPot,
+      potPercent,
       potSucceeded,
-      multipliedPot,
-      sharePerPlayer,
+      totalPayout,
+      totalStagnationTax,
+      stagnationTaxedCount,
       stingiest,
       auditZeroDonors,
       fullBreakdown,
@@ -448,12 +576,12 @@ class PublicGoodsGame {
     this.roundHistory.push({
       roundNumber: cfg.roundNumber,
       totalRoomCoins: cfg.totalRoomCoins,
-      targetPercent: cfg.targetPercent,
+      floorCoins: cfg.floorCoins,
+      ceilingCoins: cfg.ceilingCoins,
       totalPot,
-      threshold: cfg.threshold,
+      outcome,
       multiplier: cfg.multiplier,
       potSucceeded,
-      sharePerPlayer,
     });
 
     this.phase = 'pot_reveal';
@@ -471,9 +599,12 @@ class PublicGoodsGame {
       return { ok: true, nextPhase: 'pot_contribute' };
     }
 
-    const activeRanked = this._getLeaderboard().filter((p) => p.active);
-    if (this.goldenBallsEnabled && activeRanked.length >= 2) {
-      this._startGoldenBallsFinale(activeRanked);
+    // H3: Only active players who played at least 1 round qualify for Golden Balls Top 2!
+    const eligibleRanked = this._getLeaderboardInternal().filter(
+      (p) => p.active && p.roundsPlayed >= 1
+    );
+    if (this.goldenBallsEnabled && eligibleRanked.length >= 2) {
+      this._startGoldenBallsFinale(eligibleRanked);
       return { ok: true, nextPhase: 'finale_negotiate' };
     }
 
@@ -486,6 +617,10 @@ class PublicGoodsGame {
     this.phase = 'finale_negotiate';
     this.roundStartedAt = null;
     this.roundEndsAt = null;
+
+    if (typeof this.room.clearPendingLateJoins === 'function') {
+      this.room.clearPendingLateJoins();
+    }
 
     const f1 = ranked[0];
     const f2 = ranked[1];
@@ -539,6 +674,38 @@ class PublicGoodsGame {
       this.broadcast();
     }
     return { ok: true, choice };
+  }
+
+  /**
+   * C3: Host override to unblock Golden Balls if at least one unlocked finalist is disconnected.
+   * Auto-assigns 'split' to any unlocked offline finalist and resolves cleanly once both are locked.
+   */
+  forceResolveFinale(requesterId) {
+    if (this.phase !== 'finale_negotiate' || !this.finale) {
+      return { error: 'الان مرحله فینال گلدن بالز نیست.' };
+    }
+    if (requesterId !== this.room.hostId) {
+      return { error: 'فقط میزبان می‌تواند فینال را ببندد.' };
+    }
+
+    const offlineUnlocked = this.finale.finalistIds.filter(
+      (id) => !this.finale.choices.has(id) && !this._isPlayerConnected(id)
+    );
+    if (offlineUnlocked.length === 0) {
+      return { error: 'هر دو فینالیست متصل هستند — منتظر انتخابشون باش!' };
+    }
+
+    for (const id of offlineUnlocked) {
+      this.finale.choices.set(id, 'split');
+    }
+
+    const bothLocked = this.finale.finalistIds.every((id) => this.finale.choices.has(id));
+    if (bothLocked) {
+      this._resolveGoldenBallsFinale();
+    } else {
+      this.broadcast();
+    }
+    return { ok: true, assignedIds: offlineUnlocked };
   }
 
   submitSpectatorBet(playerId, bet) {
@@ -662,7 +829,8 @@ class PublicGoodsGame {
       this.room.clearPendingLateJoins();
     }
 
-    const ranked = this._getLeaderboard();
+    const ranked = this._getLeaderboardInternal();
+    const canAwardWin = ranked.length >= 2; // M3: solo 1-player test rooms never record won: true
     const topBankroll = ranked.length > 0 ? ranked[0].bankroll : 0;
     const topDonated = ranked.length > 0 ? ranked[0].totalDonated : 0;
 
@@ -675,10 +843,12 @@ class PublicGoodsGame {
 
     this.finalStandings = ranked.map((p) => {
       let won = false;
-      if (finaleResult) {
-        won = finaleResult.winnerIds.includes(p.id);
-      } else if (ranked.length > 0) {
-        won = p.bankroll === topBankroll && p.totalDonated === topDonated;
+      if (canAwardWin) {
+        if (finaleResult) {
+          won = finaleResult.winnerIds.includes(p.id);
+        } else {
+          won = p.bankroll === topBankroll && p.totalDonated === topDonated;
+        }
       }
       return {
         ...p,
@@ -775,13 +945,28 @@ class PublicGoodsGame {
     } catch (_) {}
   }
 
+  /**
+   * H3: Fair mid-game joiner handling:
+   * - Disallowed during final pot_reveal or finale_negotiate (player stays spectator until next game).
+   * - Approved late joiners enter with median bankroll (min 10) queued for the NEXT pot round,
+   *   never mutating locked floorCoins/ceilingCoins mid-pot_contribute!
+   */
   addLateJoiner(playerId) {
-    if (this.phase === 'lobby' || this.phase === 'game_over') {
+    const rp = this.room.players.get(playerId);
+    if (!rp) {
       this.broadcast();
       return;
     }
-    const rp = this.room.players.get(playerId);
-    if (!rp) {
+
+    const isFinalPotReveal =
+      this.phase === 'pot_reveal' && this.roundNumber >= this.totalRounds;
+    if (
+      this.phase === 'lobby' ||
+      this.phase === 'game_over' ||
+      this.phase === 'finale_negotiate' ||
+      isFinalPotReveal
+    ) {
+      rp.waitingForNextRound = true;
       this.broadcast();
       return;
     }
@@ -799,7 +984,7 @@ class PublicGoodsGame {
         bankroll: entryCoins,
         totalDonated: 0,
         roundsPlayed: 0,
-        joinedRound: this.roundNumber || 1,
+        joinedRound: this.roundNumber + 1,
         active: true,
       });
     } else {
@@ -808,16 +993,14 @@ class PublicGoodsGame {
       ps.username = rp.username || rp.name;
     }
 
-    if (this.phase === 'pot_contribute') {
-      const ps = this.playersState.get(playerId);
-      if (!this.roundParticipantIds.includes(playerId)) {
-        this.roundParticipantIds.push(playerId);
-        this.roundStartBankrolls.set(playerId, ps.bankroll);
-        this._recomputeRoundRoomCoins();
-      }
-    }
-
+    // Do NOT add to roundParticipantIds during pot_contribute — joins cleanly at next pot round!
     this.broadcast();
+  }
+
+  onPlayerDisconnected(_playerId) {
+    if (this.phase === 'pot_contribute' && this._allConnectedParticipantsLocked()) {
+      this._resolvePotRound();
+    }
   }
 
   onPlayerRemoved(playerId) {
@@ -867,6 +1050,9 @@ class PublicGoodsGame {
     this.roundNumber = 0;
     this.roundStartedAt = null;
     this.roundEndsAt = null;
+    this.floorPercent = INITIAL_FLOOR_PERCENT;
+    this.ceilingPercent = INITIAL_CEILING_PERCENT;
+    this.lastOutcome = null;
     this.playersState.clear();
     this.roundParticipantIds = [];
     this.roundStartBankrolls.clear();
@@ -884,7 +1070,10 @@ class PublicGoodsGame {
   }
 
   getStateForPlayer(viewerId) {
-    const leaderboard = this._getLeaderboard();
+    const internalRanked = this._getLeaderboardInternal();
+    const isGameOver = this.phase === 'game_over';
+    // C7: Omit totalDonated from leaderboard until game_over!
+    const leaderboard = this._serializeLeaderboard(internalRanked, isGameOver);
     const viewerState = this.playersState.get(viewerId) || null;
     const activeCount =
       this.phase === 'pot_contribute'
@@ -903,11 +1092,16 @@ class PublicGoodsGame {
             this.totalRounds,
             roomCoinsForConfig,
             activeCount,
-            this.twistsEnabled
+            this.twistsEnabled,
+            this.floorPercent,
+            this.ceilingPercent
           )
         : null;
 
     const viewerIsParticipant = this.roundParticipantIds.includes(viewerId);
+    const viewerQueuedNextRound = Boolean(
+      this.phase === 'pot_contribute' && viewerState && viewerState.active && !viewerIsParticipant
+    );
     const viewerContrib = this.contributions.get(viewerId) || null;
     const viewerMaxContribution =
       this.phase === 'pot_contribute' && this.roundStartBankrolls.has(viewerId)
@@ -916,7 +1110,7 @@ class PublicGoodsGame {
         ? viewerState.bankroll
         : 0;
 
-    // Safe participant status list for pot_contribute (shows current bankroll for table tension, NEVER secret amounts!)
+    // Safe participant status list for pot_contribute (NEVER exposes secret donations!)
     const participantStatus =
       this.phase === 'pot_contribute'
         ? this.roundParticipantIds.map((pid) => {
@@ -939,7 +1133,7 @@ class PublicGoodsGame {
           })
         : [];
 
-    // Safe pot reveal payload with viewer's own private breakdown
+    // Safe pot reveal payload with viewer's own private breakdown (NO anonymous distribution!)
     let lastPotResult = null;
     if (this.phase === 'pot_reveal' && this.lastPotResult) {
       lastPotResult = {
@@ -948,7 +1142,7 @@ class PublicGoodsGame {
       };
     }
 
-    // Safe Golden Balls finale payload (NEVER leaks finalist choices before game_over!)
+    // Safe Golden Balls finale payload (C7: NO totalDonated leaked, NO secret choices leaked; C3: connected flags!)
     let finaleState = null;
     if (this.phase === 'finale_negotiate' && this.finale) {
       const betCounts = { both_split: 0, one_steals: 0, both_steal: 0 };
@@ -957,15 +1151,19 @@ class PublicGoodsGame {
           betCounts[bet] += 1;
         }
       }
+      const finalistsView = this.finale.finalists.map((f) => ({
+        id: f.id,
+        username: this._getLatestUsername(f.id, f.username),
+        preFinaleBankroll: f.preFinaleBankroll,
+        locked: this.finale.choices.has(f.id),
+        connected: this._isPlayerConnected(f.id),
+      }));
+      const hasOfflineUnlockedFinalist = finalistsView.some((f) => !f.locked && !f.connected);
+
       finaleState = {
         grandPrize: this.finale.grandPrize,
-        finalists: this.finale.finalists.map((f) => ({
-          id: f.id,
-          username: this._getLatestUsername(f.id, f.username),
-          preFinaleBankroll: f.preFinaleBankroll,
-          totalDonated: f.totalDonated,
-          locked: this.finale.choices.has(f.id),
-        })),
+        finalists: finalistsView,
+        hasOfflineUnlockedFinalist,
         viewerIsFinalist: this.finale.finalistIds.includes(viewerId),
         viewerFinaleChoice: this.finale.choices.get(viewerId) || null,
         viewerSpectatorBet: this.finale.spectatorBets.get(viewerId) || null,
@@ -974,7 +1172,9 @@ class PublicGoodsGame {
       };
     }
 
-    const activeRankedCount = leaderboard.filter((p) => p.active).length;
+    const eligibleGoldenCount = internalRanked.filter(
+      (p) => p.active && p.roundsPlayed >= 1
+    ).length;
 
     return {
       gameType: 'public-goods',
@@ -987,9 +1187,10 @@ class PublicGoodsGame {
       revealMode: this.revealMode,
       goldenBallsEnabled: this.goldenBallsEnabled,
       twistsEnabled: this.twistsEnabled,
-      willHaveGoldenBalls: Boolean(this.goldenBallsEnabled && activeRankedCount >= 2),
+      willHaveGoldenBalls: Boolean(this.goldenBallsEnabled && eligibleGoldenCount >= 2),
       roundStartedAt: this.roundStartedAt,
       roundEndsAt: this.roundEndsAt,
+      lastOutcome: this.lastOutcome,
       currentConfig,
       bailoutPlayers: this.phase === 'pot_contribute' ? this.roundBailoutPlayers : [],
       lockedCount: this.contributions.size,
@@ -997,17 +1198,17 @@ class PublicGoodsGame {
       participantStatus,
       viewerBankroll: viewerState ? viewerState.bankroll : 0,
       viewerMaxContribution,
-      viewerTotalDonated: viewerState ? viewerState.totalDonated : 0,
       viewerActive: Boolean(viewerState && viewerState.active),
       viewerIsParticipant,
+      viewerQueuedNextRound,
       viewerLocked: Boolean(viewerContrib),
       viewerContribution: viewerContrib ? viewerContrib.amount : null,
       leaderboard,
       lastPotResult,
       finale: finaleState,
-      finaleResult: this.phase === 'game_over' && this.finale ? this.finale.result : null,
-      finalStandings: this.phase === 'game_over' ? this.finalStandings : [],
-      awards: this.phase === 'game_over' ? this.awards : null,
+      finaleResult: isGameOver && this.finale ? this.finale.result : null,
+      finalStandings: isGameOver ? this.finalStandings : [],
+      awards: isGameOver ? this.awards : null,
     };
   }
 }
@@ -1017,7 +1218,10 @@ module.exports = {
   STARTING_COINS,
   BAILOUT_FLOOR,
   LATE_JOIN_MIN_COINS,
+  INITIAL_FLOOR_PERCENT,
+  INITIAL_CEILING_PERCENT,
+  roundPct,
   computeMedian,
-  getTargetPercent,
+  adaptWindowPercents,
   getRoundConfig,
 };

@@ -229,11 +229,14 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
         }
         break;
       }
+      case 'ping_sync':
+        currentRoom.sendStateToPlayer(currentPlayerId);
+        break;
       case 'respond_late_join':
         currentRoom.respondToLateJoin(currentPlayerId, msg.targetPlayerId, msg.decision);
         break;
       case 'start_game':
-        if (currentPlayerId === currentRoom.hostId) {
+        if (currentPlayerId === currentRoom.hostId && typeof currentRoom.game.startGame === 'function') {
           const result = currentRoom.game.startGame();
           if (result && result.error) {
             wsClient.sendJSON({ type: 'error', message: result.error });
@@ -241,25 +244,39 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
         }
         break;
       case 'select_category':
-        currentRoom.game.selectTurnCategory(currentPlayerId, msg.category);
+        if (typeof currentRoom.game.selectTurnCategory === 'function') {
+          currentRoom.game.selectTurnCategory(currentPlayerId, msg.category);
+        }
         break;
       case 'start_turn':
-        currentRoom.game.startTurn(currentPlayerId);
+        if (typeof currentRoom.game.startTurn === 'function') {
+          currentRoom.game.startTurn(currentPlayerId);
+        }
         break;
       case 'word_action':
-        currentRoom.game.handleWordAction(currentPlayerId, msg.action);
+        if (typeof currentRoom.game.handleWordAction === 'function') {
+          currentRoom.game.handleWordAction(currentPlayerId, msg.action);
+        }
         break;
       case 'toggle_word_status':
-        currentRoom.game.toggleWordStatus(currentPlayerId, msg.index);
+        if (typeof currentRoom.game.toggleWordStatus === 'function') {
+          currentRoom.game.toggleWordStatus(currentPlayerId, msg.index);
+        }
         break;
       case 'end_turn':
-        currentRoom.game.endTurnEarly(currentPlayerId);
+        if (typeof currentRoom.game.endTurnEarly === 'function') {
+          currentRoom.game.endTurnEarly(currentPlayerId);
+        }
         break;
       case 'next_turn':
-        currentRoom.game.nextTurn(currentPlayerId);
+        if (typeof currentRoom.game.nextTurn === 'function') {
+          currentRoom.game.nextTurn(currentPlayerId);
+        }
         break;
       case 'back_to_lobby':
-        currentRoom.game.returnToLobby(currentPlayerId);
+        if (typeof currentRoom.game.returnToLobby === 'function') {
+          currentRoom.game.returnToLobby(currentPlayerId);
+        }
         break;
       // --- Stop Clock (ساعت مخفی) actions ---
       case 'sc_set_target':
@@ -339,6 +356,14 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
           }
         }
         break;
+      case 'pg_force_finale':
+        if (typeof currentRoom.game.forceResolveFinale === 'function') {
+          const res = currentRoom.game.forceResolveFinale(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
       // --- Werewords (گرگینه کلمات) actions ---
       case 'ww_pick_word':
         if (typeof currentRoom.game.pickWord === 'function') {
@@ -351,6 +376,14 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
       case 'ww_reroll_words':
         if (typeof currentRoom.game.rerollWords === 'function') {
           const res = currentRoom.game.rerollWords(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'ww_rotate_mayor':
+        if (typeof currentRoom.game.rotateMayor === 'function') {
+          const res = currentRoom.game.rotateMayor(currentPlayerId);
           if (res && res.error) {
             wsClient.sendJSON({ type: 'error', message: res.error });
           }

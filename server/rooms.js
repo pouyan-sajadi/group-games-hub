@@ -49,7 +49,7 @@ class Room {
       // Werewords (گرگینه کلمات) settings
       wwWerewolves: 'auto', // 'auto' | 1 | 2 | 3 | 4
       wwMerlins: 1, // 0 | 1 | 2
-      wwQuestionMinutes: 4, // 3 | 4 | 5 | 6
+      wwQuestionMinutes: 2, // 1.5 | 2 | 3 | 4
       wwRounds: 3, // 1 | 2 | 3 | 5
     };
 
@@ -263,6 +263,13 @@ class Room {
     return Array.from(this.players.values());
   }
 
+  _ensureOnlineHost(candidateId) {
+    const curHost = this.players.get(this.hostId);
+    if (!curHost || !curHost.connected) {
+      this.hostId = candidateId;
+    }
+  }
+
   _attachReclaimedPlayer(existing, wsClient) {
     const prevSocket = this.sockets.get(existing.id);
     // Replace socket BEFORE closing the old one so disconnectPlayer sees
@@ -270,7 +277,19 @@ class Room {
     this.sockets.set(existing.id, wsClient);
     existing.connected = true;
 
+    // C8: Never trap an online player under an offline Host
+    this._ensureOnlineHost(existing.id);
+
     if (prevSocket && prevSocket !== wsClient) {
+      // C1: Notify previous tab so it stops auto-reconnecting (no ping-pong loop!)
+      try {
+        if (typeof prevSocket.sendJSON === 'function') {
+          prevSocket.sendJSON({
+            type: 'session_replaced',
+            message: 'نشست شما در تب یا دستگاه دیگری باز شد.',
+          });
+        }
+      } catch (_) {}
       try {
         if (typeof prevSocket.close === 'function') {
           prevSocket.close();
@@ -338,9 +357,8 @@ class Room {
     this.players.set(newPlayer.id, newPlayer);
     this.sockets.set(newPlayer.id, wsClient);
 
-    if (!this.hostId || !this.players.has(this.hostId)) {
-      this.hostId = newPlayer.id;
-    }
+    // C8: Promote brand-new online player if current Host is missing or offline
+    this._ensureOnlineHost(newPlayer.id);
 
     if (isMidGame && supportsMidGameJoin(this.settings.gameType)) {
       this._enqueueLateJoin(newPlayer.id);
@@ -369,6 +387,11 @@ class Room {
       }
     }
 
+    // C2/H1/H4: Let active games react to a player going offline (e.g. auto-resolve round)
+    if (this.game && typeof this.game.onPlayerDisconnected === 'function') {
+      this.game.onPlayerDisconnected(playerId);
+    }
+
     // If the pending approver just disconnected, escalate immediately
     if (this.pendingJoinRequest && this.pendingJoinRequest.approverId === playerId) {
       this._handleLateJoinTimeout();
@@ -382,19 +405,16 @@ class Room {
     if (requesterId !== this.hostId && requesterId !== targetId) return;
     if (!this.players.has(targetId)) return;
 
+    const targetPlayer = this.players.get(targetId);
     const isSelfLeave = requesterId === targetId;
     const isMidGame = Boolean(
       this.game && this.game.phase !== 'lobby' && this.game.phase !== 'game_over'
     );
 
-    // Mid-game soft-leave: keep player's seat, score, bankroll, turn spot, and secret role
-    // intact so they can reclaim their exact seat by @username if they rejoin!
-    if (isSelfLeave && isMidGame) {
+    // Mid-game soft-leave for active participants (H8: waitingForNextRound spectators hard-remove!)
+    if (isSelfLeave && isMidGame && targetPlayer && !targetPlayer.waitingForNextRound) {
       this.sockets.delete(targetId);
-      const p = this.players.get(targetId);
-      if (p) {
-        p.connected = false;
-      }
+      targetPlayer.connected = false;
 
       if (this.hostId === targetId) {
         const nextConnected = this.getActivePlayers().find(
@@ -403,6 +423,10 @@ class Room {
         if (nextConnected) {
           this.hostId = nextConnected.id;
         }
+      }
+
+      if (this.game && typeof this.game.onPlayerDisconnected === 'function') {
+        this.game.onPlayerDisconnected(targetId);
       }
 
       if (this.pendingJoinRequest && this.pendingJoinRequest.approverId === targetId) {
@@ -456,6 +480,7 @@ class Room {
   }
 
   setPlayerTeam(requesterId, targetId, team) {
+    if (this.game && this.game.phase !== 'lobby') return; // H2
     if (team !== 'blue' && team !== 'red') return;
     if (requesterId !== targetId && requesterId !== this.hostId) return;
     const p = this.players.get(targetId);
@@ -466,6 +491,7 @@ class Room {
   }
 
   balanceTeams() {
+    if (this.game && this.game.phase !== 'lobby') return; // H2
     const list = this.getActivePlayers();
     for (let i = list.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -529,7 +555,7 @@ class Room {
     }
     if (typeof patch.wwQuestionMinutes === 'number' || typeof patch.wwQuestionMinutes === 'string') {
       const qm = Number(patch.wwQuestionMinutes);
-      if ([3, 4, 5, 6].includes(qm)) this.settings.wwQuestionMinutes = qm;
+      if ([1.5, 2, 3, 4].includes(qm)) this.settings.wwQuestionMinutes = qm;
     }
     if (typeof patch.wwRounds === 'number' || typeof patch.wwRounds === 'string') {
       const r = Number(patch.wwRounds);
@@ -540,8 +566,7 @@ class Room {
     this.broadcastState();
   }
 
-  broadcastState(extra = {}) {
-    const serverTime = Date.now();
+  _buildRoomSnapshot() {
     const playersList = this.getActivePlayers().map((p) => ({
       id: p.id,
       username: p.username,
@@ -562,19 +587,42 @@ class Room {
         }
       : null;
 
+    return {
+      code: this.code,
+      hostId: this.hostId,
+      settings: this.settings,
+      supportsMidGameJoin: supportsMidGameJoin(this.settings.gameType),
+      pendingJoinRequest: pendingJoin,
+      players: playersList,
+    };
+  }
+
+  sendStateToPlayer(playerId, extra = {}) {
+    const wsClient = this.sockets.get(playerId);
+    if (!wsClient) return false;
+    const serverTime = Date.now();
+    const roomSnapshot = this._buildRoomSnapshot();
+    wsClient.sendJSON({
+      type: 'state',
+      serverTime,
+      you: playerId,
+      room: roomSnapshot,
+      game: this.game.getStateForPlayer(playerId),
+      ...extra,
+    });
+    return true;
+  }
+
+  broadcastState(extra = {}) {
+    const serverTime = Date.now();
+    const roomSnapshot = this._buildRoomSnapshot();
+
     for (const [playerId, wsClient] of this.sockets.entries()) {
       wsClient.sendJSON({
         type: 'state',
         serverTime,
         you: playerId,
-        room: {
-          code: this.code,
-          hostId: this.hostId,
-          settings: this.settings,
-          supportsMidGameJoin: supportsMidGameJoin(this.settings.gameType),
-          pendingJoinRequest: pendingJoin,
-          players: playersList,
-        },
+        room: roomSnapshot,
         game: this.game.getStateForPlayer(playerId),
         ...extra,
       });

@@ -122,6 +122,12 @@
     return toFarsiDigits(`${mins}:${pad}`);
   }
 
+  function formatMinutesFa(mins, toFarsiDigits) {
+    const n = Number(mins);
+    if (n === 1.5) return '۱:۳۰ دقیقه';
+    return `${toFarsiDigits(n)} دقیقه`;
+  }
+
   function getRoleMeta(role) {
     return ROLE_META[role] || ROLE_META.villager;
   }
@@ -158,6 +164,10 @@
   }
 
   function patchSharedChrome(ctx) {
+    if (typeof ctx.patchHostSlot === 'function') {
+      ctx.patchHostSlot(document);
+    }
+
     const connSlot = document.getElementById('ww-conn-slot');
     if (connSlot) {
       const nextConnHtml = ctx.renderConnectionPill();
@@ -379,13 +389,15 @@
     }
     const connHtml = ctx.renderConnectionPill();
     ww.lastConnHtml = connHtml;
+    const topControls =
+      typeof ctx.renderRoomTopControls === 'function'
+        ? ctx.renderRoomTopControls(`<span id="ww-conn-slot">${connHtml}</span>`)
+        : '';
     return `
+      ${topControls}
       <div class="row" style="justify-content: space-between; flex-wrap: wrap;">
         <span class="pill">${badgeText || `🐺 گرگینه کلمات • دور ${toFarsiDigits(g.roundNumber)} از ${toFarsiDigits(g.totalRounds)}`}</span>
-        <div class="row" style="gap: 8px;">
-          ${timerHtml}
-          <span id="ww-conn-slot">${connHtml}</span>
-        </div>
+        ${timerHtml ? `<div class="row" style="gap: 8px;">${timerHtml}</div>` : ''}
       </div>
     `;
   }
@@ -537,7 +549,11 @@
               منتظر انتخاب شهردار (<span dir="ltr" style="color:#fde047;">@${escapeHtml(g.mayorUsername)}</span>)
             </div>
             <div style="font-size: 0.88rem; color: var(--text-muted); margin-top: 8px; line-height: 1.6;">
-              به‌محض انتخاب کلمه، هر کس مخفیانه نقش خودش رو روی گوشیش می‌بینه — نیازی به چشم‌بستن نیست! 🤫
+              ${
+                g.mayorConnected === false
+                  ? `<span style="color:#fde68a; font-weight:700;">⚠️ شهردار الان آفلاینه — میزبان (<span dir="ltr">@${escapeHtml(ctx.getHostUsername ? ctx.getHostUsername() : 'میزبان')}</span>) می‌تونه با دکمه زیر شهردار رو عوض کنه!</span>`
+                  : 'به‌محض انتخاب کلمه، هر کس مخفیانه نقش خودش رو روی گوشیش می‌بینه — نیازی به چشم‌بستن نیست! 🤫'
+              }
             </div>
           </section>
         `
@@ -547,8 +563,16 @@
           isHost
             ? `
           <div class="row">
-            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="width: 100%;">
-              برگشت به لابی
+            <button
+              id="btn-ww-rotate-mayor"
+              type="button"
+              class="btn ${g.mayorConnected === false ? 'btn-accent' : 'btn-secondary'} btn-sm grow"
+              style="min-height: 44px;"
+            >
+              🔄 تعویض شهردار
+            </button>
+            <button id="btn-ww-back-lobby" class="btn btn-danger btn-sm" style="min-height: 44px;">
+              لابی
             </button>
           </div>
         `
@@ -557,6 +581,7 @@
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
 
     document.querySelectorAll('[data-ww-pick]').forEach((btn) => {
@@ -572,6 +597,15 @@
       rerollBtn.addEventListener('click', () => {
         ctx.ensureAudio();
         ctx.sendWS({ type: 'ww_reroll_words' });
+      });
+    }
+
+    const rotateBtn = document.getElementById('btn-ww-rotate-mayor');
+    if (rotateBtn) {
+      rotateBtn.addEventListener('click', () => {
+        ctx.ensureAudio();
+        playWwSound(ctx, 'tap');
+        ctx.sendWS({ type: 'ww_rotate_mayor' });
       });
     }
 
@@ -650,7 +684,7 @@
               class="btn ${allReady ? 'btn-green' : 'btn-primary'}"
               style="min-height: 58px; font-size: 1.1rem;"
             >
-              ▶️ شروع تایمر سوال و جواب
+              ▶️ شروع تایمر سوال و جواب (${formatMinutesFa(g.questionMinutes, toFarsiDigits)})
             </button>
           </section>
         `
@@ -687,6 +721,7 @@
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
     bindHoldToPeek();
 
@@ -807,6 +842,7 @@
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
     if (!isMayor) bindHoldToPeek();
     startTimerLoop(ctx, 30);
@@ -914,6 +950,7 @@
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
     if (!canConfirm) bindHoldToPeek();
 
@@ -1023,6 +1060,7 @@
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
     bindHoldToPeek();
     startTimerLoop(ctx, 15);
@@ -1128,6 +1166,7 @@
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
 
     const yesBtn = document.getElementById('btn-ww-hunt-yes');
@@ -1254,13 +1293,14 @@
         `
             : `
           <div class="card" style="text-align: center; font-weight: 700; color: #fde047;">
-            ⏳ منتظر میزبان برای ${isLastRound ? 'اعلام نتیجه نهایی' : 'شروع دور بعدی'}...
+            ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(ctx.getHostUsername ? ctx.getHostUsername() : 'میزبان')}</span>) برای ${isLastRound ? 'اعلام نتیجه نهایی' : 'شروع دور بعدی'}...
           </div>
         `
         }
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
 
     const nextBtn = document.getElementById('btn-ww-next-round');
@@ -1300,9 +1340,11 @@
 
     container.innerHTML = `
       <main class="screen" data-ww-root="game_over">
-        <div class="row" style="justify-content: flex-end;">
-          <span id="ww-conn-slot">${ctx.renderConnectionPill()}</span>
-        </div>
+        ${
+          typeof ctx.renderRoomTopControls === 'function'
+            ? ctx.renderRoomTopControls(`<span id="ww-conn-slot">${ctx.renderConnectionPill()}</span>`)
+            : `<div class="row" style="justify-content: flex-end;"><span id="ww-conn-slot">${ctx.renderConnectionPill()}</span></div>`
+        }
 
         <div class="spotlight">
           <div style="font-size: 2.8rem;">🏆</div>
@@ -1379,13 +1421,14 @@
           isHost
             ? '<button id="btn-ww-play-again" class="btn btn-green">🔄 برگشت به لابی</button>'
             : `<div class="card" style="text-align: center; color: #cbd5e1; font-weight: 700;">
-                منتظر میزبان برای برگشت به لابی...
+                ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(ctx.getHostUsername ? ctx.getHostUsername() : 'میزبان')}</span>) برای برگشت به لابی...
               </div>`
         }
         <button id="btn-ww-home" class="btn btn-secondary">🏠 صفحه اصلی</button>
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     const againBtn = document.getElementById('btn-ww-play-again');
     if (againBtn) {
       againBtn.addEventListener('click', () => ctx.sendWS({ type: 'back_to_lobby' }));

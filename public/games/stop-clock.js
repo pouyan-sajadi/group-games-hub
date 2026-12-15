@@ -281,7 +281,7 @@
       : `🔥 زیر ۱۰ ثانیه! عدد ${toFarsiDigits(T)} فقط لحظه شروع دیده می‌شه و بلافاصله مخفی می‌شه!`;
   }
 
-  function buildNonHostTargetHtml(T, hasTarget, roundNumber, visibleHint, toFarsiDigits) {
+  function buildNonHostTargetHtml(T, hasTarget, roundNumber, visibleHint, toFarsiDigits, hostUsername, escapeHtml) {
     if (hasTarget) {
       return `
         <div class="sc-host-target-display">
@@ -291,11 +291,14 @@
         <div id="sc-rule-note" class="sc-rule-note" style="margin-top: 10px;">${visibleHint}</div>
       `;
     }
+    const hostTag = hostUsername
+      ? ` (<span dir="ltr">@${escapeHtml ? escapeHtml(hostUsername) : hostUsername}</span>)`
+      : '';
     return `
       <div class="sc-waiting-target">
         <div style="font-size: 1.8rem; margin-bottom: 6px;">⏳</div>
         <div style="font-weight: 800; color: #fde68a;">
-          منتظریم میزبان یک زمان جدید برای دور ${toFarsiDigits(roundNumber)} انتخاب کنه...
+          منتظر میزبان${hostTag} برای انتخاب زمان دور ${toFarsiDigits(roundNumber)}...
         </div>
       </div>
     `;
@@ -358,6 +361,11 @@
     const aliveList = g.aliveRanking || [];
     const eliminatedList = g.eliminatedList || [];
     const visibleHint = buildSetupRuleHint(T, hasTarget, prevT, toFarsiDigits);
+    const hostUsername = typeof ctx.getHostUsername === 'function' ? ctx.getHostUsername() : 'میزبان';
+
+    if (typeof ctx.patchHostSlot === 'function') {
+      ctx.patchHostSlot(root);
+    }
 
     const connSlot = root.querySelector('#sc-conn-slot');
     if (connSlot) {
@@ -405,7 +413,15 @@
     } else {
       const nonHostSlot = root.querySelector('#sc-nonhost-target-slot');
       if (nonHostSlot) {
-        const nextHtml = buildNonHostTargetHtml(T, hasTarget, g.roundNumber, visibleHint, toFarsiDigits);
+        const nextHtml = buildNonHostTargetHtml(
+          T,
+          hasTarget,
+          g.roundNumber,
+          visibleHint,
+          toFarsiDigits,
+          hostUsername,
+          escapeHtml
+        );
         if (nonHostSlot.innerHTML !== nextHtml) {
           nonHostSlot.innerHTML = nextHtml;
         }
@@ -418,7 +434,7 @@
       readyBtn.classList.toggle('sc-btn-ready-on', Boolean(g.viewerReady));
       readyBtn.classList.toggle('btn-green', !g.viewerReady);
       const nextLabel = !hasTarget
-        ? '⏳ منتظر انتخاب زمان توسط میزبان...'
+        ? `⏳ منتظر میزبان (@${hostUsername}) برای انتخاب زمان...`
         : g.viewerReady
         ? '✅ آماده هستی! (برای لغو بزن)'
         : '✅ آماده‌ام!';
@@ -470,15 +486,18 @@
 
     sc.renderedKey = setupKey;
     const visibleHint = buildSetupRuleHint(T, hasTarget, prevT, toFarsiDigits);
+    const hostUsername = typeof ctx.getHostUsername === 'function' ? ctx.getHostUsername() : 'میزبان';
 
     container.innerHTML = `
       <main id="sc-setup-root" class="screen">
+        ${
+          typeof ctx.renderRoomTopControls === 'function'
+            ? ctx.renderRoomTopControls(`<span id="sc-conn-slot">${ctx.renderConnectionPill()}</span>`)
+            : ''
+        }
         <div class="row" style="justify-content: space-between;">
           <span class="pill">⏱️ دور ${toFarsiDigits(g.roundNumber)}</span>
-          <div class="row" style="gap: 8px;">
-            <span id="sc-conn-slot">${ctx.renderConnectionPill()}</span>
-            ${isHost ? '<button id="btn-sc-back-lobby" class="btn btn-danger btn-sm">لابی</button>' : ''}
-          </div>
+          ${isHost ? '<button id="btn-sc-back-lobby" class="btn btn-danger btn-sm">لابی</button>' : ''}
         </div>
 
         <div id="sc-late-join-slot">${ctx.renderLateJoinOverlays()}</div>
@@ -526,7 +545,7 @@
             </div>
             <div id="sc-rule-note" class="sc-rule-note" style="margin-top: 10px;">${visibleHint}</div>
           `
-              : `<div id="sc-nonhost-target-slot">${buildNonHostTargetHtml(T, hasTarget, g.roundNumber, visibleHint, toFarsiDigits)}</div>`
+              : `<div id="sc-nonhost-target-slot">${buildNonHostTargetHtml(T, hasTarget, g.roundNumber, visibleHint, toFarsiDigits, hostUsername, escapeHtml)}</div>`
           }
         </section>
 
@@ -541,7 +560,7 @@
           >
             ${
               !hasTarget
-                ? '⏳ منتظر انتخاب زمان توسط میزبان...'
+                ? `⏳ منتظر میزبان (@${escapeHtml(hostUsername)}) برای انتخاب زمان...`
                 : g.viewerReady
                 ? '✅ آماده هستی! (برای لغو بزن)'
                 : '✅ آماده‌ام!'
@@ -589,6 +608,7 @@
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
 
     const backLobbyBtn = document.getElementById('btn-sc-back-lobby');
@@ -701,6 +721,10 @@
     const hasHit = Boolean(g.viewerHasHit || sc.hitSubmittedKey === sc.activeRoundKey);
     const isFreshPeerPing = sc.lastPeerPingAt > 0 && Date.now() - sc.lastPeerPingAt < 2400;
 
+    if (typeof ctx.patchHostSlot === 'function') {
+      ctx.patchHostSlot(root);
+    }
+
     const connSlot = root.querySelector('#sc-conn-slot');
     if (connSlot) {
       const connHtml = ctx.renderConnectionPill();
@@ -780,9 +804,14 @@
 
     container.innerHTML = `
       <main id="sc-active-root" class="screen sc-active-screen">
+        ${
+          typeof ctx.renderRoomTopControls === 'function'
+            ? ctx.renderRoomTopControls(`<span id="sc-conn-slot">${ctx.renderConnectionPill()}</span>`)
+            : ''
+        }
         <div class="row" style="justify-content: space-between;">
           <span class="pill">⏱️ دور ${toFarsiDigits(g.roundNumber)}</span>
-          <span id="sc-conn-slot">${ctx.renderConnectionPill()}</span>
+          <span class="pill">🎯 ${toFarsiDigits(g.targetSeconds)} ثانیه</span>
         </div>
 
         <div id="sc-late-join-slot">${ctx.renderLateJoinOverlays()}</div>
@@ -852,6 +881,7 @@
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
 
     const stopBtn = document.getElementById('btn-sc-stop');
@@ -912,12 +942,14 @@
 
     container.innerHTML = `
       <main class="screen">
+        ${
+          typeof ctx.renderRoomTopControls === 'function'
+            ? ctx.renderRoomTopControls(ctx.renderConnectionPill())
+            : ''
+        }
         <div class="row" style="justify-content: space-between;">
           <span class="pill">📊 نتایج دور ${toFarsiDigits(res.roundNumber)}</span>
-          <div class="row" style="gap: 8px;">
-            <span class="pill">🎯 هدف: ${toFarsiDigits(res.targetSeconds)}ث</span>
-            ${ctx.renderConnectionPill()}
-          </div>
+          <span class="pill">🎯 هدف: ${toFarsiDigits(res.targetSeconds)}ث</span>
         </div>
 
         ${ctx.renderLateJoinOverlays()}
@@ -1073,13 +1105,14 @@
         `
             : `
           <div class="card" style="text-align: center; font-weight: 700; color: #fde047;">
-            ⏳ منتظر میزبان برای شروع دور بعدی...
+            ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(ctx.getHostUsername ? ctx.getHostUsername() : 'میزبان')}</span>) برای شروع دور بعدی...
           </div>
         `
         }
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     ctx.bindLateJoinHandlers();
 
     const finishWinnerBtn = document.getElementById('btn-sc-finish-winner');
@@ -1115,9 +1148,11 @@
 
     container.innerHTML = `
       <main class="screen">
-        <div class="row" style="justify-content: flex-end;">
-          ${ctx.renderConnectionPill()}
-        </div>
+        ${
+          typeof ctx.renderRoomTopControls === 'function'
+            ? ctx.renderRoomTopControls(ctx.renderConnectionPill())
+            : `<div class="row" style="justify-content: flex-end;">${ctx.renderConnectionPill()}</div>`
+        }
 
         <div class="spotlight sc-podium-spotlight">
           <div style="font-size: 3rem;">🏆</div>
@@ -1186,13 +1221,14 @@
           isHost
             ? `<button id="btn-sc-play-again" class="btn btn-green">🔄 برگشت به لابی</button>`
             : `<div class="card" style="text-align:center; color:#cbd5e1; font-weight:700;">
-                منتظر میزبان برای برگشت به لابی...
+                ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(ctx.getHostUsername ? ctx.getHostUsername() : 'میزبان')}</span>) برای برگشت به لابی...
               </div>`
         }
         <button id="btn-sc-home" class="btn btn-secondary">🏠 صفحه اصلی</button>
       </main>
     `;
 
+    if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls(container);
     const againBtn = document.getElementById('btn-sc-play-again');
     if (againBtn) {
       againBtn.addEventListener('click', () => ctx.sendWS({ type: 'back_to_lobby' }));

@@ -63,15 +63,15 @@ const GAME_REGISTRY = [
   },
   {
     id: 'public-goods',
-    nameFa: 'صندوق مشترک و گلدن بالز',
-    nameEn: 'Public Goods & Golden Balls',
+    nameFa: 'صندوق حبابی و گلدن بالز',
+    nameEn: 'Bubble Pot & Golden Balls',
     emoji: '💰',
     mode: 'ffa',
     minPlayers: 2,
     maxPlayers: 16,
     status: 'live',
     supportsMidGameJoin: true,
-    descriptionFa: 'با ۲۰ سکه شروع کن! هدف صندوق هر دور بر اساس کل سکه‌های جمع بالا می‌ره؛ همکاری کن یا حرص بزن، و در آخر فینال تقسیم یا دزدی!',
+    descriptionFa: 'با ۲۰ سکه شروع کن! اگه کل صندوق بین کف و سقف بمونه سکه‌هات ۲× می‌شه؛ کم باشه مالیات رکود روی ۰ و زیاد باشه حباب می‌ترکه — آخرش فینال تقسیم یا دزدی!',
     create: (room, broadcastFn, hooks) => new PublicGoodsGame(room, broadcastFn, hooks),
   },
   {

@@ -5,6 +5,7 @@ const MAX_PLAYERS = 16;
 const HUNT_MERLIN_DURATION_MS = 45 * 1000;
 const HUNT_WEREWOLF_DURATION_MS = 90 * 1000;
 const MAX_REROLLS_PER_ROUND = 1;
+const VALID_QUESTION_MINUTES = [1.5, 2, 3, 4];
 
 function getAutoWerewolfCount(playerCount) {
   const n = Number(playerCount) || 0;
@@ -118,11 +119,12 @@ class WerewordsGame {
     // Snapshotted settings at game start
     this.werewolvesSetting = 'auto';
     this.merlinsSetting = 1;
-    this.questionMinutes = 4;
+    this.questionMinutes = 2;
     this.totalRounds = 3;
 
     // Game-level tracking
     this.turnOrder = []; // playerId[]
+    this.pastMayorIds = new Set(); // tracks who has already been Mayor so player count changes don't repeat
     this.playersState = new Map(); // playerId -> { id, username, score, roundsPlayed, rolesPlayed, active }
     this.usedWords = new Set();
     this.roundNumber = 0;
@@ -253,9 +255,9 @@ class WerewordsGame {
         ? Number(s.wwWerewolves)
         : 'auto';
     this.merlinsSetting = [0, 1, 2].includes(Number(s.wwMerlins)) ? Number(s.wwMerlins) : 1;
-    this.questionMinutes = [3, 4, 5, 6].includes(Number(s.wwQuestionMinutes))
+    this.questionMinutes = VALID_QUESTION_MINUTES.includes(Number(s.wwQuestionMinutes))
       ? Number(s.wwQuestionMinutes)
-      : 4;
+      : 2;
     this.totalRounds = [1, 2, 3, 5].includes(Number(s.wwRounds)) ? Number(s.wwRounds) : 3;
 
     this.gameStartedAt = Date.now();
@@ -263,6 +265,7 @@ class WerewordsGame {
     this.roundNumber = 0;
     this.roundHistory = [];
     this.usedWords.clear();
+    this.pastMayorIds.clear();
     this.playersState.clear();
     this.lastRoundResult = null;
     this.finalStandings = [];
@@ -313,19 +316,28 @@ class WerewordsGame {
       }
     }
 
-    const activeOrder = this.turnOrder.filter((id) => {
+    // Only deal round roles to connected active players (never assign Mayor/Merlin/Wolf to offline players!)
+    const connectedOrder = this.turnOrder.filter((id) => {
       const ps = this.playersState.get(id);
-      return ps && ps.active && this.room.players.has(id);
+      return ps && ps.active && this._isPlayerConnected(id);
     });
 
-    if (activeOrder.length < 3) {
+    if (connectedOrder.length < 3) {
       this._enterGameOver();
       return;
     }
 
     this.roundNumber = roundNum;
-    this.roundParticipantIds = [...activeOrder];
-    this.mayorId = activeOrder[(roundNum - 1) % activeOrder.length];
+    this.roundParticipantIds = [...connectedOrder];
+
+    // Pick a connected Mayor who hasn't been Mayor yet; reset cycle once everyone has served
+    let eligibleMayors = connectedOrder.filter((id) => !this.pastMayorIds.has(id));
+    if (eligibleMayors.length === 0) {
+      this.pastMayorIds.clear();
+      eligibleMayors = connectedOrder;
+    }
+    this.mayorId = eligibleMayors[0];
+    this.pastMayorIds.add(this.mayorId);
 
     this.phase = 'mayor_pick';
     this.phaseStartedAt = Date.now();
@@ -359,6 +371,39 @@ class WerewordsGame {
     this.candidateWords = this._dealFiveCategoryWords(prevSet);
     this.broadcast();
     return { ok: true };
+  }
+
+  rotateMayor(playerId) {
+    if (this.phase !== 'mayor_pick') return { error: 'تعویض شهردار فقط در مرحله انتخاب کلمه ممکن است.' };
+    if (playerId !== this.room.hostId) return { error: 'فقط میزبان می‌تواند شهردار را عوض کند.' };
+
+    const connectedCandidates = this.roundParticipantIds.filter(
+      (id) => id !== this.mayorId && this._isPlayerConnected(id)
+    );
+    if (connectedCandidates.length === 0) {
+      return { error: 'بازیکن متصل دیگری برای شهرداری وجود ندارد.' };
+    }
+
+    // Prefer a connected participant who hasn't been Mayor yet; otherwise cycle from current position
+    const currentIdx = this.roundParticipantIds.indexOf(this.mayorId);
+    const orderedAfter = [];
+    for (let offset = 1; offset <= this.roundParticipantIds.length; offset++) {
+      const pid = this.roundParticipantIds[(currentIdx + offset) % this.roundParticipantIds.length];
+      if (pid !== this.mayorId && this._isPlayerConnected(pid)) {
+        orderedAfter.push(pid);
+      }
+    }
+
+    const freshCandidate = orderedAfter.find((id) => !this.pastMayorIds.has(id));
+    const nextMayorId = freshCandidate || orderedAfter[0];
+
+    const prevSet = new Set(this.candidateWords.map((w) => w.word));
+    this.mayorId = nextMayorId;
+    this.pastMayorIds.add(nextMayorId);
+    this.candidateWords = this._dealFiveCategoryWords(prevSet);
+    this.rerollsRemaining = MAX_REROLLS_PER_ROUND;
+    this.broadcast();
+    return { ok: true, mayorId: nextMayorId };
   }
 
   pickWord(playerId, rawWordIndex) {
@@ -436,7 +481,7 @@ class WerewordsGame {
 
     this.clearTimers();
     this.phase = 'questioning';
-    const durationMs = this.questionMinutes * 60 * 1000;
+    const durationMs = Math.round(this.questionMinutes * 60 * 1000);
     this.phaseStartedAt = Date.now();
     this.phaseEndsAt = this.phaseStartedAt + durationMs;
     this.wordGuessed = false;
@@ -745,7 +790,9 @@ class WerewordsGame {
 
     this.turnOrder = this.turnOrder.filter((id) => id !== removedId);
     this.roundParticipantIds = this.roundParticipantIds.filter((id) => id !== removedId);
+    this.pastMayorIds.delete(removedId);
     this.readyPlayers.delete(removedId);
+    this.roles.delete(removedId);
 
     if (this.phase === 'lobby' || this.phase === 'game_over') return;
 
@@ -755,7 +802,38 @@ class WerewordsGame {
     }
 
     if (this.phase === 'mayor_pick' && this.mayorId === removedId) {
-      this.mayorId = this.roundParticipantIds[0];
+      const nextConnected =
+        this.roundParticipantIds.find((id) => this._isPlayerConnected(id) && !this.pastMayorIds.has(id)) ||
+        this.roundParticipantIds.find((id) => this._isPlayerConnected(id)) ||
+        this.roundParticipantIds[0];
+      const prevSet = new Set(this.candidateWords.map((w) => w.word));
+      this.mayorId = nextConnected;
+      this.pastMayorIds.add(nextConnected);
+      this.candidateWords = this._dealFiveCategoryWords(prevSet);
+      this.rerollsRemaining = MAX_REROLLS_PER_ROUND;
+      return;
+    }
+
+    // Prevent an empty hunt if the only Merlin or Werewolf was kicked mid-hunt
+    if (
+      (this.phase === 'hunt_merlin' || (this.phase === 'mayor_confirm_hunt' && this.huntType === 'merlin')) &&
+      !Array.from(this.roles.values()).includes('merlin')
+    ) {
+      this._resolveRound({
+        outcome: 'good_word_no_merlin',
+        winningSide: 'good',
+      });
+      return;
+    }
+
+    if (
+      (this.phase === 'hunt_werewolf' || (this.phase === 'mayor_confirm_hunt' && this.huntType === 'werewolf')) &&
+      !Array.from(this.roles.values()).includes('werewolf')
+    ) {
+      this._resolveRound({
+        outcome: 'villagers_caught_wolf',
+        winningSide: 'good',
+      });
     }
   }
 
@@ -768,6 +846,7 @@ class WerewordsGame {
     this.secretWord = null;
     this.candidateWords = [];
     this.roles.clear();
+    this.pastMayorIds.clear();
     this.readyPlayers.clear();
     this.huntType = null;
     this.lastRoundResult = null;
@@ -868,6 +947,7 @@ class WerewordsGame {
       composition: this.composition,
       mayorId: this.mayorId,
       mayorUsername,
+      mayorConnected: this._isPlayerConnected(this.mayorId),
       viewerIsMayor: isMayor,
       viewerCanConfirm,
       viewerIsParticipant,

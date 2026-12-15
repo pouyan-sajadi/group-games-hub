@@ -315,8 +315,7 @@ class StopClockGame {
     });
 
     const alivePlayers = this._getAlivePlayers();
-    const allHit = alivePlayers.length > 0 && alivePlayers.every((p) => this.roundHits.has(p.id));
-    if (allHit) {
+    if (this._allConnectedAlivePlayersHit()) {
       this._finishRound();
     } else {
       this.broadcast({
@@ -329,6 +328,12 @@ class StopClockGame {
         },
       });
     }
+  }
+
+  _allConnectedAlivePlayersHit() {
+    const aliveConnected = this._getAlivePlayers().filter((ps) => this._isPlayerConnected(ps.id));
+    if (aliveConnected.length === 0) return false;
+    return aliveConnected.every((ps) => this.roundHits.has(ps.id));
   }
 
   _finishRound() {
@@ -577,6 +582,18 @@ class StopClockGame {
         participants,
       });
     } catch (_) {}
+  }
+
+  onPlayerDisconnected(_playerId) {
+    if (this.phase === 'round_setup') {
+      if (this._shouldAutoStartRound()) {
+        this._startActiveRound();
+      }
+    } else if (this.phase === 'round_active') {
+      if (this._allConnectedAlivePlayersHit()) {
+        this._finishRound();
+      }
+    }
   }
 
   onPlayerRemoved(playerId) {

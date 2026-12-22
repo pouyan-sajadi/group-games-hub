@@ -4,6 +4,7 @@ const { PublicGoodsGame } = require('./public-goods');
 const { WerewordsGame } = require('./werewords');
 const { FakinItGame } = require('./fakin-it');
 const { AvalonGame } = require('./avalon');
+const { FishbowlGame } = require('./fishbowl');
 
 /**
  * Central catalog of all games in the Group Games Hub.
@@ -101,6 +102,19 @@ const GAME_REGISTRY = [
     supportsMidGameJoin: false,
     descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
     create: (room, broadcastFn, hooks) => new AvalonGame(room, broadcastFn, hooks),
+  },
+  {
+    id: 'fishbowl',
+    nameFa: 'تنگ ماهی',
+    nameEn: 'Fishbowl',
+    emoji: '🐠',
+    mode: 'teams',
+    minPlayers: 2,
+    maxPlayers: 16,
+    status: 'live',
+    supportsMidGameJoin: true,
+    descriptionFa: 'همه کلمه‌های خودشون رو می‌ریزن تو تنگ ماهی! همون کلمه‌ها در ۳ دور خنده‌دار: توضیح آزاد، فقط ۱ کلمه، و پانتومیم!',
+    create: (room, broadcastFn, hooks) => new FishbowlGame(room, broadcastFn, hooks),
   },
 ];
 

@@ -306,8 +306,13 @@
   }
   function isForeheadMode() {
     if (state.view === 'solo_countdown' || state.view === 'solo_active') return true;
-    if (
+    const isHeadsUpRoom =
       state.view === 'room' &&
+      state.room &&
+      state.room.settings &&
+      state.room.settings.gameType === 'headsup';
+    if (
+      isHeadsUpRoom &&
       state.game &&
       state.game.activePlayerId === state.you &&
       (state.game.phase === 'turn_countdown' || state.game.phase === 'turn_active')
@@ -584,9 +589,13 @@
         const roomUrl = `/room/${encodeURIComponent(state.room.code)}`;
         setRouteUrl(roomUrl, { replace: wasInRoom || wasAutoRejoining });
 
-        // Manage tilt sensor lifecycle for multiplayer active player
+        // Manage tilt sensor lifecycle for multiplayer active player (Heads Up! only)
+        const isHeadsUpGame =
+          state.room && state.room.settings && state.room.settings.gameType === 'headsup';
         const isActiveMe =
-          state.game.phase === 'turn_active' && state.game.activePlayerId === state.you;
+          isHeadsUpGame &&
+          state.game.phase === 'turn_active' &&
+          state.game.activePlayerId === state.you;
 
         if (isActiveMe && !tilt.listening) {
           requestWakeLock();
@@ -601,7 +610,7 @@
           state.flashType = null;
         }
 
-        if (prevPhase === 'turn_active' && state.game.phase === 'turn_summary') {
+        if (isHeadsUpGame && prevPhase === 'turn_active' && state.game.phase === 'turn_summary') {
           sfx.timeUp();
         }
 
@@ -619,6 +628,9 @@
         }
         if (window.AvalonUI && typeof window.AvalonUI.onStateUpdate === 'function') {
           window.AvalonUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
+        }
+        if (window.FishbowlUI && typeof window.FishbowlUI.onStateUpdate === 'function') {
+          window.FishbowlUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
         }
 
         if (msg.lastAction && isActiveMe) {
@@ -746,6 +758,9 @@
     }
     if (window.AvalonUI && typeof window.AvalonUI.cleanup === 'function') {
       window.AvalonUI.cleanup();
+    }
+    if (window.FishbowlUI && typeof window.FishbowlUI.cleanup === 'function') {
+      window.FishbowlUI.cleanup();
     }
     clearTimeout(state.syncWatchdogTimer);
     state.syncWatchdogTimer = null;
@@ -1042,6 +1057,9 @@
     const isSoloActive = state.view === 'solo_active';
     const isMultiActive =
       state.view === 'room' &&
+      state.room &&
+      state.room.settings &&
+      state.room.settings.gameType === 'headsup' &&
       state.game &&
       state.game.phase === 'turn_active' &&
       state.game.activePlayerId === state.you;
@@ -1097,10 +1115,15 @@
       return;
     }
 
-    // 2. Active turn timer update
+    // 2. Active turn timer update (Solo & Heads Up! multiplayer)
     if (
       state.view === 'solo_active' ||
-      (state.view === 'room' && state.game && state.game.phase === 'turn_active')
+      (state.view === 'room' &&
+        state.room &&
+        state.room.settings &&
+        state.room.settings.gameType === 'headsup' &&
+        state.game &&
+        state.game.phase === 'turn_active')
     ) {
       const endsAt =
         state.view === 'solo_active' ? state.solo.turnEndsAt : state.game.turnEndsAt;
@@ -1208,6 +1231,15 @@
         nameEn: 'Avalon',
         emoji: '⚔️',
         descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
+      };
+    }
+    if (gameType === 'fishbowl') {
+      return {
+        id: 'fishbowl',
+        nameFa: 'تنگ ماهی',
+        nameEn: 'Fishbowl',
+        emoji: '🐠',
+        descriptionFa: 'همه کلمه‌های خودشون رو می‌ریزن تو تنگ ماهی! همون کلمه‌ها در ۳ دور خنده‌دار: توضیح آزاد، فقط ۱ کلمه، و پانتومیم!',
       };
     }
     return {
@@ -1587,6 +1619,14 @@
               maxPlayers: 12,
               descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
             },
+            {
+              id: 'fishbowl',
+              nameFa: 'تنگ ماهی',
+              emoji: '🐠',
+              minPlayers: 2,
+              maxPlayers: 16,
+              descriptionFa: 'همه کلمه‌های خودشون رو می‌ریزن تو تنگ ماهی! همون کلمه‌ها در ۳ دور خنده‌دار: توضیح آزاد، فقط ۱ کلمه، و پانتومیم!',
+            },
           ];
 
     if (!liveGames.some((g) => g.id === state.selectedHomeGame)) {
@@ -1635,6 +1675,8 @@
                     ? 'حرکت حضوری همزمان — کی داره تقلید می‌کنه؟'
                     : g.id === 'avalon'
                     ? 'نقش‌مخفی خوب و بد، ماموریت و شکار مرلین!'
+                    : g.id === 'fishbowl'
+                    ? 'توضیح آزاد، ۱ کلمه و پانتومیم با کلمه‌های خودتون!'
                     : 'حدس کلمه فارسی روی پیشونی';
                 return `
                   <button
@@ -2120,6 +2162,13 @@
     ) {
       return window.AvalonUI.render($app, getStopClockCtx());
     }
+    if (
+      state.room.settings.gameType === 'fishbowl' &&
+      window.FishbowlUI &&
+      typeof window.FishbowlUI.render === 'function'
+    ) {
+      return window.FishbowlUI.render($app, getStopClockCtx());
+    }
     if (phase === 'turn_ready') return renderTurnReady();
     if (phase === 'turn_countdown') return renderTurnCountdown();
     if (phase === 'turn_active') return renderTurnActive();
@@ -2181,7 +2230,18 @@
     const isWerewords = settings.gameType === 'werewords-insider';
     const isFakinIt = settings.gameType === 'fakin-it';
     const isAvalon = settings.gameType === 'avalon';
-    const isTeamGame = !isStopClock && !isPublicGoods && !isWerewords && !isFakinIt && !isAvalon;
+    const isFishbowl = settings.gameType === 'fishbowl';
+    const isTeamGame =
+      !isStopClock && !isPublicGoods && !isWerewords && !isFakinIt && !isAvalon;
+    const showTeamsPicker = isFishbowl || (isTeamGame && settings.mode === 'teams');
+    // Fishbowl (تنگ ماهی) settings
+    const fbWordsPerPlayer = [2, 3, 4, 5].includes(Number(settings.fbWordsPerPlayer))
+      ? Number(settings.fbWordsPerPlayer)
+      : 3;
+    const fbTurnDuration = [45, 60, 90].includes(Number(settings.fbTurnDuration))
+      ? Number(settings.fbTurnDuration)
+      : 60;
+    const fbAllowPass = typeof settings.fbAllowPass === 'boolean' ? settings.fbAllowPass : true;
     const scEliminateOvertime =
       typeof settings.scEliminateOvertime === 'boolean' ? settings.scEliminateOvertime : true;
     const pgRounds = [3, 5, 7].includes(Number(settings.pgRounds)) ? Number(settings.pgRounds) : 5;
@@ -2347,14 +2407,14 @@
           <div class="card-title">
             <span>👥 بازیکنان (${toFarsiDigits(players.length)} نفر)</span>
             ${
-              isTeamGame && settings.mode === 'teams' && isHost
+              showTeamsPicker && isHost
                 ? '<button id="btn-balance" class="btn btn-secondary btn-sm">🎲 تقسیم تصادفی</button>'
                 : ''
             }
           </div>
 
           ${
-            isTeamGame && settings.mode === 'teams'
+            showTeamsPicker
               ? `
             <div class="teams-grid">
               <div class="team-col blue">
@@ -2780,6 +2840,66 @@
             </div>
           </section>
         `
+            : isFishbowl
+            ? `
+          <section class="card fb-rules-card">
+            <div class="card-title" style="margin-bottom: 8px;">
+              <span>📖 قوانین در ۲۰ ثانیه</span>
+              <span class="hub-pill-live">🐠 تنگ ماهی</span>
+            </div>
+            <ol class="ww-rules-list">
+              <li>اول بازی هر بازیکن <strong>${toFarsiDigits(fbWordsPerPlayer)} کلمه یا عبارت دلخواه</strong> می‌نویسه و می‌ریزه تو تنگ ماهی — <strong>تکراری بودن کلمه‌ها هم ایرادی نداره!</strong></li>
+              <li>همون کلمه‌ها در <strong>۳ دور خنده‌دار</strong> بازی می‌شن: <strong>🗣️ دور ۱: توضیح آزاد</strong> ← <strong>☝️ دور ۲: فقط ۱ کلمه!</strong> ← <strong>🎭 دور ۳: پانتومیم بی‌صدا!</strong></li>
+              <li>تیم آبی و قرمز یکی‌درمیون نوبت می‌گیرن؛ هر وقت تنگ خالی شد همه کلمه‌ها دوباره برمی‌گردن تو تنگ تا تیم پر‌امتیازتر قهرمان بشه!</li>
+            </ol>
+          </section>
+
+          <section class="card fb-lobby-card">
+            <div class="card-title">
+              <span>🐠 تنظیمات تنگ ماهی</span>
+              ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
+            </div>
+
+            <div class="ww-comp-pill ok">
+              🐠 پیش‌بینی حجم تنگ ماهی: ${toFarsiDigits(players.length * fbWordsPerPlayer)} کلمه (${toFarsiDigits(players.length)} نفر × ${toFarsiDigits(fbWordsPerPlayer)} کلمه)
+            </div>
+
+            <label class="field-label">تعداد کلمه برای هر نفر</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[2, 3, 4, 5]
+                .map(
+                  (w) => `
+                <button class="seg-btn ${fbWordsPerPlayer === w ? 'active' : ''}" data-fb-words="${w}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(w)} کلمه
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label">زمان هر نوبت</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[45, 60, 90]
+                .map(
+                  (d) => `
+                <button class="seg-btn ${fbTurnDuration === d ? 'active' : ''}" data-fb-duration="${d}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(d)} ثانیه
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <div class="toggle-row">
+              <div>
+                <div class="toggle-text">⏭️ اجازه رد کردن کلمه (Pass)</div>
+                <div class="toggle-sub">روشن: اگه کلمه‌ای سخت بود می‌شه ردش کرد و برگرده تو تنگ ماهی • خاموش: هر کلمه اومد باید همون رو بگی!</div>
+              </div>
+              <label class="switch">
+                <input id="chk-fb-allow-pass" type="checkbox" ${fbAllowPass ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </section>
+        `
             : `
           <section class="card">
             <div class="card-title">
@@ -2850,7 +2970,7 @@
         ${
           isHost
             ? `<button id="btn-start-game" class="btn btn-green" style="min-height: 58px; font-size: 1.15rem;">
-                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : '🚀 شروع بازی!'}
+                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : isFishbowl ? '🐠 شروع بازی تنگ ماهی!' : '🚀 شروع بازی!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
                 ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) برای شروع بازی...
@@ -3099,6 +3219,32 @@
           sendWS({
             type: 'update_settings',
             settings: { avOberon: e.target.checked },
+          });
+        });
+      }
+      // Fishbowl (تنگ ماهی) Lobby Settings
+      document.querySelectorAll('[data-fb-words]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { fbWordsPerPlayer: Number(btn.dataset.fbWords) },
+          })
+        );
+      });
+      document.querySelectorAll('[data-fb-duration]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { fbTurnDuration: Number(btn.dataset.fbDuration) },
+          })
+        );
+      });
+      const chkFbAllowPass = document.getElementById('chk-fb-allow-pass');
+      if (chkFbAllowPass) {
+        chkFbAllowPass.addEventListener('change', (e) => {
+          sendWS({
+            type: 'update_settings',
+            settings: { fbAllowPass: e.target.checked },
           });
         });
       }

@@ -599,6 +599,71 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
           }
         }
         break;
+      // --- Fishbowl (تنگ ماهی) actions ---
+      case 'fb_submit_words':
+        if (typeof currentRoom.game.submitWords === 'function') {
+          const res = currentRoom.game.submitWords(currentPlayerId, msg.words);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fb_force_start_bowl':
+        if (typeof currentRoom.game.forceStartBowl === 'function') {
+          const res = currentRoom.game.forceStartBowl(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fb_start_turn':
+        if (typeof currentRoom.game.startTurn === 'function') {
+          const res = currentRoom.game.startTurn(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fb_skip_turn':
+        if (typeof currentRoom.game.skipTurn === 'function') {
+          const res = currentRoom.game.skipTurn(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fb_word_action':
+        if (typeof currentRoom.game.handleWordAction === 'function') {
+          const res = currentRoom.game.handleWordAction(currentPlayerId, msg.action);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fb_end_turn':
+        if (typeof currentRoom.game.endTurnEarly === 'function') {
+          const res = currentRoom.game.endTurnEarly(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fb_undo_word':
+        if (typeof currentRoom.game.undoWord === 'function') {
+          const res = currentRoom.game.undoWord(currentPlayerId, msg.wordId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'fb_next_turn':
+        if (typeof currentRoom.game.nextTurn === 'function') {
+          const res = currentRoom.game.nextTurn(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
       default:
         break;
     }

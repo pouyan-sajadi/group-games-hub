@@ -61,6 +61,10 @@ class Room {
       avPercivalMorgana: true, // boolean
       avMordred: false, // boolean
       avOberon: false, // boolean
+      // Fishbowl (تنگ ماهی) settings
+      fbWordsPerPlayer: 3, // 2 | 3 | 4 | 5
+      fbTurnDuration: 60, // 45 | 60 | 90
+      fbAllowPass: true, // boolean
     };
 
     this.players.set(hostPlayer.id, hostPlayer);
@@ -597,6 +601,18 @@ class Room {
     }
     if (typeof patch.avOberon === 'boolean') {
       this.settings.avOberon = patch.avOberon;
+    }
+    // Fishbowl (تنگ ماهی) settings
+    if (typeof patch.fbWordsPerPlayer === 'number' || typeof patch.fbWordsPerPlayer === 'string') {
+      const w = Number(patch.fbWordsPerPlayer);
+      if ([2, 3, 4, 5].includes(w)) this.settings.fbWordsPerPlayer = w;
+    }
+    if (typeof patch.fbTurnDuration === 'number' || typeof patch.fbTurnDuration === 'string') {
+      const d = Number(patch.fbTurnDuration);
+      if ([45, 60, 90].includes(d)) this.settings.fbTurnDuration = d;
+    }
+    if (typeof patch.fbAllowPass === 'boolean') {
+      this.settings.fbAllowPass = patch.fbAllowPass;
     }
 
     this.touch();

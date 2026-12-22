@@ -60,7 +60,10 @@
         return;
       }
       const nowServer = Date.now() + (st.serverOffsetMs || 0);
-      const totalMs = Math.max(1000, (Number(g.turnDuration) || 60) * 1000);
+      const totalMs = Math.max(
+        1000,
+        (Number(g.activeTurnDurationSec || g.nextTurnDurationSec || g.turnDuration) || 60) * 1000
+      );
       const remMs = Math.max(0, g.turnEndsAt - nowServer);
       const sec = Math.max(0, Math.ceil(remMs / 1000));
       const pct = Math.max(0, Math.min(100, (remMs / totalMs) * 100));
@@ -502,12 +505,17 @@
     const isActiveMe = Boolean(g.viewerIsActive);
     const { toFarsiDigits, escapeHtml, getHostUsername } = ctx;
 
+    const upcomingDur = Number(g.nextTurnDurationSec || g.turnDuration) || 60;
+    const isCarryOver = Boolean(g.isCarryOverTurn);
+
     fb.renderedKey = [
       r.code || '',
       'turn_ready',
       g.roundNumber,
       g.activePlayerId || '',
       isHost,
+      isCarryOver,
+      upcomingDur,
     ].join(':');
 
     const teamLabel = g.activeTeam === 'blue' ? '🔵 تیم آبی' : '🔴 تیم قرمز';
@@ -522,11 +530,16 @@
 
         <div class="fb-bowl-counter-row">
           <span class="pill fb-bowl-pill">🐠 ${toFarsiDigits(g.remainingInBowl)} از ${toFarsiDigits(g.totalWordsInBowl)} کلمه در تنگ</span>
-          <span class="pill">⏱ ${toFarsiDigits(g.turnDuration)} ثانیه</span>
+          <span class="pill ${isCarryOver ? 'fb-carry-pill' : ''}">⏱ ${toFarsiDigits(upcomingDur)} ثانیه</span>
         </div>
 
         <div class="spotlight ${teamClass}">
           <div class="hero-badge" style="margin-bottom:8px;">${teamLabel}</div>
+          ${
+            isCarryOver
+              ? '<div class="fb-carry-badge">⚡ ادامه زمان باقی‌مانده از دور قبل!</div>'
+              : ''
+          }
           <h2>
             ${
               isActiveMe
@@ -549,7 +562,11 @@
           isActiveMe
             ? `
           <button id="btn-fb-start-turn" type="button" class="btn btn-green" style="min-height: 62px; font-size: 1.16rem;">
-            ▶️ شروع نوبت (${toFarsiDigits(g.turnDuration)} ثانیه)
+            ${
+              isCarryOver
+                ? `▶️ ادامه نوبت (${toFarsiDigits(upcomingDur)} ثانیه)`
+                : `▶️ شروع نوبت (${toFarsiDigits(upcomingDur)} ثانیه)`
+            }
           </button>
         `
             : `
@@ -862,13 +879,19 @@
     fb.renderedKey = [r.code || '', 'turn_summary', g.roundNumber, g.activePlayerId || '', isHost].join(':');
 
     const bowlEmpty = (g.remainingInBowl || 0) === 0;
+    const carrySec = Number(g.carryOverSeconds) || 0;
+    const hasCarryOver = Boolean(
+      bowlEmpty && g.turnEndedByEmptyBowl && g.roundNumber < 3 && carrySec >= 3
+    );
     const teamName = g.activeTeam === 'blue' ? 'تیم آبی 🔵' : 'تیم قرمز 🔴';
     const teamClass = g.activeTeam === 'blue' ? 'blue' : 'red';
     const guessed = Array.isArray(g.turnHistory) ? g.turnHistory : [];
     const nextBtnLabel = !bowlEmpty
       ? '⬅️ نوبت نفر بعدی'
       : g.roundNumber < 3
-      ? `🐠 ریختن کلمه‌ها برای دور ${toFarsiDigits(g.roundNumber + 1)} از ۳`
+      ? hasCarryOver
+        ? `🐠 ریختن کلمه‌ها برای دور ${toFarsiDigits(g.roundNumber + 1)} (ادامه ${toFarsiDigits(carrySec)} ثانیه)`
+        : `🐠 ریختن کلمه‌ها برای دور ${toFarsiDigits(g.roundNumber + 1)} از ۳`
       : '🏆 دیدن نتیجه نهایی';
 
     container.innerHTML = `
@@ -889,6 +912,15 @@
           <p class="fb-summary-score">
             +${toFarsiDigits(g.turnCorrectCount || 0)} امتیاز برای ${teamName}
           </p>
+          ${
+            hasCarryOver
+              ? `
+            <div class="fb-carry-callout">
+              ⏱️ ${toFarsiDigits(carrySec)} ثانیه از زمانت موند — دور بعدی رو خودت با همین زمان باقی‌مانده ادامه می‌دی!
+            </div>
+          `
+              : ''
+          }
           <div class="fb-summary-bowl-note">
             ${
               bowlEmpty

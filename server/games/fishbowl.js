@@ -56,6 +56,13 @@ class FishbowlGame {
     this.allowPass = true;
     this.actionDebounceMs = ACTION_DEBOUNCE_MS;
 
+    // Leftover-time carry-over state (when emptying bowl with >= 3s left in Round 1 or 2)
+    this.carryOverSeconds = 0;
+    this.carryOverPlayerId = null;
+    this.nextTurnDurationSec = this.turnDuration;
+    this.activeTurnDurationSec = this.turnDuration;
+    this.isCarryOverTurn = false;
+
     // Participants & team rotation
     this.participantIds = [];
     this.playersState = new Map(); // playerId -> { id, username, team, removed }
@@ -188,6 +195,8 @@ class FishbowlGame {
   }
 
   _advanceToNextTurn() {
+    this.nextTurnDurationSec = this.turnDuration;
+    this.isCarryOverTurn = false;
     const otherTeam = this.activeTeam === 'blue' ? 'red' : 'blue';
 
     if (this._teamHasConnected(otherTeam)) {
@@ -296,6 +305,11 @@ class FishbowlGame {
     this.turnEndsAt = null;
     this.lastActionAt = 0;
     this.winnerTeam = null;
+    this.carryOverSeconds = 0;
+    this.carryOverPlayerId = null;
+    this.nextTurnDurationSec = this.turnDuration;
+    this.activeTurnDurationSec = this.turnDuration;
+    this.isCarryOverTurn = false;
 
     this.phase = 'word_submission';
     this.broadcast();
@@ -374,6 +388,11 @@ class FishbowlGame {
     this.clearTimers();
     this.roundNumber = 1;
     this.bowlDeck = cryptoShuffle(this.allWords.map((w) => ({ ...w })));
+    this.carryOverSeconds = 0;
+    this.carryOverPlayerId = null;
+    this.nextTurnDurationSec = this.turnDuration;
+    this.activeTurnDurationSec = this.turnDuration;
+    this.isCarryOverTurn = false;
     this._selectFirstTurn();
     this.currentWord = null;
     this.turnHistory = [];
@@ -413,7 +432,9 @@ class FishbowlGame {
     this.turnEndedByEmptyBowl = false;
     this.lastActionAt = 0;
 
-    const durationMs = this.turnDuration * 1000;
+    const durSec = this.nextTurnDurationSec || this.turnDuration;
+    this.activeTurnDurationSec = durSec;
+    const durationMs = durSec * 1000;
     this.turnEndsAt = Date.now() + durationMs;
     this.phase = 'turn_active';
 
@@ -422,7 +443,7 @@ class FishbowlGame {
     }, durationMs);
 
     this.broadcast({ fbEvent: { type: 'turn_start', at: Date.now() } });
-    return { ok: true };
+    return { ok: true, durationSec: durSec };
   }
 
   skipTurn(requesterId) {
@@ -433,6 +454,8 @@ class FishbowlGame {
       return { error: 'فقط میزبان می‌تواند نوبت یک بازیکن را رد کند.' };
     }
 
+    this.carryOverSeconds = 0;
+    this.carryOverPlayerId = null;
     this._advanceToNextTurn();
     this.broadcast();
     return { ok: true, activePlayerId: this.activePlayerId, activeTeam: this.activeTeam };
@@ -536,6 +559,22 @@ class FishbowlGame {
       this.currentWord = null;
     }
 
+    const bowlIsEmpty = Boolean(emptiedBowl && this.bowlDeck.length === 0);
+
+    // Classic Fishbowl Leftover-Time Carry-Over (>= 3s left on Round 1 or 2 bowl empty)
+    this.carryOverSeconds = 0;
+    this.carryOverPlayerId = null;
+    if (bowlIsEmpty && this.roundNumber < 3 && this.turnEndsAt) {
+      const remainingSec = Math.max(
+        0,
+        Math.min(this.turnDuration, Math.ceil((this.turnEndsAt - Date.now()) / 1000))
+      );
+      if (remainingSec >= 3) {
+        this.carryOverSeconds = remainingSec;
+        this.carryOverPlayerId = this.activePlayerId;
+      }
+    }
+
     this.turnEndsAt = null;
     this.turnEndedByEmptyBowl = Boolean(emptiedBowl || this.bowlDeck.length === 0);
     this.phase = 'turn_summary';
@@ -591,6 +630,10 @@ class FishbowlGame {
     this.bowlDeck.push(slip);
     this.bowlDeck = cryptoShuffle(this.bowlDeck);
     this.turnEndedByEmptyBowl = this.bowlDeck.length === 0;
+    if (this.bowlDeck.length > 0) {
+      this.carryOverSeconds = 0;
+      this.carryOverPlayerId = null;
+    }
 
     this.broadcast();
     return { ok: true, remainingInBowl: this.bowlDeck.length };
@@ -604,8 +647,10 @@ class FishbowlGame {
       return { error: 'فقط میزبان یا بازیکن همین نوبت می‌تواند ادامه دهد.' };
     }
 
-    // Bowl still has words -> stay in same round, alternate to next team's player
+    // Bowl still has words -> stay in same round, alternate to next team's player with full time
     if (this.bowlDeck.length > 0) {
+      this.carryOverSeconds = 0;
+      this.carryOverPlayerId = null;
       this._advanceToNextTurn();
       this.turnHistory = [];
       this.turnGuessedSlips.clear();
@@ -619,7 +664,27 @@ class FishbowlGame {
     if (this.roundNumber < 3) {
       this.roundNumber += 1;
       this.bowlDeck = cryptoShuffle(this.allWords.map((w) => ({ ...w })));
-      this._advanceToNextTurn();
+
+      const carryId = this.carryOverPlayerId;
+      const carrySec = this.carryOverSeconds;
+      const carryRoomPlayer = carryId ? this.room.players.get(carryId) : null;
+      const carryState = carryId ? this.playersState.get(carryId) : null;
+      const canCarryOver = Boolean(
+        carrySec >= 3 && carryRoomPlayer && (!carryState || !carryState.removed)
+      );
+
+      this.carryOverSeconds = 0;
+      this.carryOverPlayerId = null;
+
+      if (canCarryOver) {
+        // Keep SAME player & SAME team with leftover seconds!
+        this.activePlayerId = carryId;
+        this.nextTurnDurationSec = carrySec;
+        this.isCarryOverTurn = true;
+      } else {
+        this._advanceToNextTurn();
+      }
+
       this.turnHistory = [];
       this.turnGuessedSlips.clear();
       this.turnEndedByEmptyBowl = false;
@@ -630,10 +695,15 @@ class FishbowlGame {
         nextPhase: 'turn_ready',
         roundNumber: this.roundNumber,
         refilled: true,
+        carryOverApplied: canCarryOver,
       };
     }
 
     // Bowl empty after Round 3 -> Game Over!
+    this.carryOverSeconds = 0;
+    this.carryOverPlayerId = null;
+    this.nextTurnDurationSec = this.turnDuration;
+    this.isCarryOverTurn = false;
     this._enterGameOver();
     return { ok: true, nextPhase: 'game_over' };
   }
@@ -808,6 +878,11 @@ class FishbowlGame {
     this.turnEndedByEmptyBowl = false;
     this.turnEndsAt = null;
     this.winnerTeam = null;
+    this.carryOverSeconds = 0;
+    this.carryOverPlayerId = null;
+    this.nextTurnDurationSec = this.turnDuration;
+    this.activeTurnDurationSec = this.turnDuration;
+    this.isCarryOverTurn = false;
     this.scores = {
       teams: { blue: 0, red: 0 },
       roundTeams: {
@@ -887,6 +962,10 @@ class FishbowlGame {
       wordsPerPlayer: this.wordsPerPlayer,
       turnDuration: this.turnDuration,
       allowPass: this.allowPass,
+      carryOverSeconds: this.carryOverSeconds,
+      nextTurnDurationSec: this.nextTurnDurationSec || this.turnDuration,
+      activeTurnDurationSec: this.activeTurnDurationSec || this.nextTurnDurationSec || this.turnDuration,
+      isCarryOverTurn: Boolean(this.isCarryOverTurn),
       roundNumber: this.roundNumber,
       roundInfo,
       totalWordsInBowl: this.allWords.length,

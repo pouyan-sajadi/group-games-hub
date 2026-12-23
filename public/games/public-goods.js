@@ -117,13 +117,17 @@
             ? `
           <div class="pg-needle-stage">
             <div
+              id="pg-needle-bubble"
+              class="pg-needle-bubble ${outcome}"
+              style="left: clamp(64px, ${initialLeft}%, calc(100% - 64px));"
+            >
+              ${toFarsiDigits(opts.totalPot)} سکه (${toFarsiDigits(potPct)}٪)
+            </div>
+            <div
               id="pg-pot-needle"
               class="pg-pot-needle ${outcome}"
               style="left: ${initialLeft}%;"
             >
-              <div class="pg-needle-bubble">
-                ${toFarsiDigits(opts.totalPot)} سکه (${toFarsiDigits(potPct)}٪)
-              </div>
               <div class="pg-needle-pin"></div>
             </div>
           </div>
@@ -773,7 +777,7 @@
     const nextBtnLabel = !isLastRound
       ? '⬅️ دور بعدی'
       : g.willHaveGoldenBalls
-      ? '🏆 ورود به فینال گلدن بالز!'
+      ? '🏆 ورود به دوئل طلایی!'
       : '🏆 دیدن نتیجه نهایی';
 
     const myDeltaCls =
@@ -987,7 +991,7 @@
             <span>🏅 جدول سکه‌ها</span>
             ${
               g.willHaveGoldenBalls
-                ? '<span style="font-size: 0.76rem; color: #fde047;">۲ نفر اول ← فینال گلدن بالز!</span>'
+                ? '<span style="font-size: 0.76rem; color: #fde047;">۲ نفر اول ← دوئل طلایی!</span>'
                 : ''
             }
           </div>
@@ -1014,7 +1018,7 @@
                         p.roundsPlayed === 0
                           ? '⏳ ورود از دور بعدی'
                           : isTop2
-                          ? '⭐ در منطقه فینال گلدن بالز'
+                          ? '⭐ در منطقه دوئل طلایی'
                           : ''
                       }
                     </div>
@@ -1035,7 +1039,7 @@
         `
             : `
           <div class="card" style="text-align: center; font-weight: 700; color: #fde047;">
-            ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(ctx.getHostUsername ? ctx.getHostUsername() : 'میزبان')}</span>) برای ${isLastRound && g.willHaveGoldenBalls ? 'شروع فینال گلدن بالز' : isLastRound ? 'اعلام نتیجه نهایی' : 'شروع دور بعدی'}...
+            ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(ctx.getHostUsername ? ctx.getHostUsername() : 'میزبان')}</span>) برای ${isLastRound && g.willHaveGoldenBalls ? 'شروع دوئل طلایی' : isLastRound ? 'اعلام نتیجه نهایی' : 'شروع دور بعدی'}...
           </div>
         `
         }
@@ -1051,6 +1055,8 @@
         requestAnimationFrame(() => {
           const needle = document.getElementById('pg-pot-needle');
           if (needle) needle.style.left = `${needleTargetLeft}%`;
+          const bubble = document.getElementById('pg-needle-bubble');
+          if (bubble) bubble.style.left = `clamp(64px, ${needleTargetLeft}%, calc(100% - 64px))`;
         });
       });
     }
@@ -1153,7 +1159,7 @@
             : ''
         }
         <div class="row" style="justify-content: space-between;">
-          <span class="pill" style="border-color: rgba(251, 191, 36, 0.5); color: #fde047;">🏆 فینال گلدن بالز</span>
+          <span class="pill" style="border-color: rgba(251, 191, 36, 0.5); color: #fde047;">🏆 دوئل طلایی</span>
           ${isHost ? '<button id="btn-pg-fin-lobby" class="btn btn-danger btn-sm">لابی</button>' : ''}
         </div>
 
@@ -1171,7 +1177,7 @@
               <div id="pg-finalist-status-0" class="pg-finalist-status">${finalistStatusText(f1)}</div>
             </div>
 
-            <div class="pg-vs-badge">VS</div>
+            <div class="pg-vs-badge">⚔️</div>
 
             <div id="pg-finalist-card-1" class="pg-finalist-card ${f2.locked ? 'locked' : ''} ${!f2.locked && !f2.connected ? 'offline' : ''}">
               <div class="pg-finalist-name" dir="ltr">@${escapeHtml(f2.username)}</div>
@@ -1201,7 +1207,7 @@
             <section class="card pg-locked-card">
               <div class="pg-locked-badge">✅ تصمیمت قفل شد! منتظر حریف...</div>
               <div class="pg-locked-private">
-                انتخاب مخفی تو: <strong>${f.viewerFinaleChoice === 'split' ? '🤝 تقسیم (SPLIT)' : '🗡️ دزدی (STEAL)'}</strong>
+                انتخاب مخفی تو: <strong>${f.viewerFinaleChoice === 'split' ? '🤝 تقسیم (با هم)' : '🗡️ دزدی (همه برای من)'}</strong>
               </div>
               <div class="pg-locked-hint">
                 به محض اینکه هر دو نفر قفل کنن نتیجه بلافاصله رو می‌شه!
@@ -1217,12 +1223,12 @@
                 <button id="btn-pg-split" type="button" class="pg-choice-btn split">
                   <span class="pg-choice-emoji">🤝</span>
                   <span class="pg-choice-title">تقسیم</span>
-                  <span class="pg-choice-en">SPLIT</span>
+                  <span class="pg-choice-en">نصف جایزه</span>
                 </button>
                 <button id="btn-pg-steal" type="button" class="pg-choice-btn steal">
                   <span class="pg-choice-emoji">🗡️</span>
                   <span class="pg-choice-title">دزدی</span>
-                  <span class="pg-choice-en">STEAL</span>
+                  <span class="pg-choice-en">کل جایزه</span>
                 </button>
               </div>
             </section>
@@ -1327,8 +1333,8 @@
         heroClass = 'pg-gameover-split';
       } else if (fr.outcome === 'one_steals') {
         heroEmoji = '🗡️';
-        heroTitle = `خیانت بزرگ! @${escapeHtml(fr.stealerUsername)} همه سکه‌ها رو برد!`;
-        heroSub = `کل ${toFarsiDigits(fr.grandPrize)} سکه رفت تو جیب @${escapeHtml(fr.stealerUsername)} و @${escapeHtml(fr.splitterUsername)} با ۰ سکه موند!`;
+        heroTitle = `خیانت بزرگ! <span dir="ltr">@${escapeHtml(fr.stealerUsername)}</span> همه سکه‌ها رو برد!`;
+        heroSub = `کل ${toFarsiDigits(fr.grandPrize)} سکه رفت تو جیب <span dir="ltr">@${escapeHtml(fr.stealerUsername)}</span> و <span dir="ltr">@${escapeHtml(fr.splitterUsername)}</span> با ۰ سکه موند!`;
         heroClass = 'pg-gameover-steal';
       } else {
         heroEmoji = '💥';
@@ -1341,8 +1347,8 @@
       heroEmoji = '🏆';
       heroTitle =
         standings.length >= 2
-          ? `@${escapeHtml(top.username)} قهرمان صندوق حبابی شد!`
-          : `پایان بازی تمرینی @${escapeHtml(top.username)}!`;
+          ? `<span dir="ltr">@${escapeHtml(top.username)}</span> قهرمان صندوق حبابی شد!`
+          : `پایان بازی تمرینی <span dir="ltr">@${escapeHtml(top.username)}</span>!`;
       heroSub = `با ${toFarsiDigits(top.bankroll)} سکه در ${toFarsiDigits(g.roundNumber)} دور`;
     }
 
@@ -1378,7 +1384,7 @@
                     <div class="pg-ball-card ${isSteal ? 'steal' : 'split'} ${fn.won ? 'winner' : ''}">
                       <div class="pg-ball-emoji">${isSteal ? '🗡️' : '🤝'}</div>
                       <div class="pg-ball-name" dir="ltr">@${escapeHtml(fn.username)}</div>
-                      <div class="pg-ball-choice">${isSteal ? 'دزدی (STEAL)' : 'تقسیم (SPLIT)'}</div>
+                      <div class="pg-ball-choice">${isSteal ? 'دزدی (کل جایزه)' : 'تقسیم (نصف جایزه)'}</div>
                       <div class="pg-ball-final">${toFarsiDigits(fn.finalBankroll)} 🪙</div>
                     </div>
                   `;

@@ -15,7 +15,7 @@ const { DowrGame } = require('./dowr');
 const GAME_REGISTRY = [
   {
     id: 'headsup',
-    nameFa: 'هدزآپ فارسی',
+    nameFa: 'هدزآپ',
     nameEn: 'Farsi Heads Up!',
     emoji: '🎯',
     mode: 'teams | ffa | solo',
@@ -23,7 +23,7 @@ const GAME_REGISTRY = [
     maxPlayers: 16,
     status: 'live',
     supportsMidGameJoin: true,
-    descriptionFa: 'گوشی رو بذار روی پیشونیت و با راهنمایی دوستات و تکون دادن سر کلمه‌های فارسی رو حدس بزن!',
+    descriptionFa: 'گوشی رو بذار روی پیشونیت و با راهنمایی دوستات و تکون دادن سر، کلمه‌های فارسی رو حدس بزن!',
     create: (room, broadcastFn, hooks) => new HeadsUpGame(room, broadcastFn, hooks),
   },
   {
@@ -58,7 +58,7 @@ const GAME_REGISTRY = [
     nameEn: "Fakin' It",
     emoji: '🕵️',
     mode: 'ffa',
-    minPlayers: 1, // TEMP: lowered from 4 for solo/small testing
+    minPlayers: 4,
     maxPlayers: 16,
     status: 'live',
     supportsMidGameJoin: true,
@@ -67,7 +67,7 @@ const GAME_REGISTRY = [
   },
   {
     id: 'public-goods',
-    nameFa: 'صندوق حبابی و گلدن بالز',
+    nameFa: 'صندوق حبابی و دوئل طلایی',
     nameEn: 'Bubble Pot & Golden Balls',
     emoji: '💰',
     mode: 'ffa',
@@ -75,7 +75,7 @@ const GAME_REGISTRY = [
     maxPlayers: 16,
     status: 'live',
     supportsMidGameJoin: true,
-    descriptionFa: 'با ۲۰ سکه شروع کن! اگه کل صندوق بین کف و سقف بمونه سکه‌هات ۲× می‌شه؛ کم باشه مالیات رکود روی ۰ و زیاد باشه حباب می‌ترکه — آخرش فینال تقسیم یا دزدی!',
+    descriptionFa: 'با ۲۰ سکه شروع کن! اگه کل صندوق بین کف و سقف بمونه سکه‌هات ۲× می‌شه؛ کم باشه مالیات رکود و زیاد باشه حباب می‌ترکه — آخرش دوئل طلایی (تقسیم یا دزدی)!',
     create: (room, broadcastFn, hooks) => new PublicGoodsGame(room, broadcastFn, hooks),
   },
   {
@@ -97,7 +97,7 @@ const GAME_REGISTRY = [
     nameEn: 'Avalon',
     emoji: '⚔️',
     mode: 'teams',
-    minPlayers: 1, // TEMP: lowered from 5 for solo/small testing
+    minPlayers: 5,
     maxPlayers: 12,
     status: 'live',
     supportsMidGameJoin: false,

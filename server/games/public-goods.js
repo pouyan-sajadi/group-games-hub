@@ -653,7 +653,7 @@ class PublicGoodsGame {
 
   submitFinaleChoice(playerId, choice) {
     if (this.phase !== 'finale_negotiate' || !this.finale) {
-      return { error: 'الان مرحله فینال گلدن بالز نیست.' };
+      return { error: 'الان مرحله دوئل طلایی نیست.' };
     }
     if (!this.finale.finalistIds.includes(playerId)) {
       return { error: 'فقط دو فینالیست می‌توانند انتخاب کنند.' };
@@ -682,7 +682,7 @@ class PublicGoodsGame {
    */
   forceResolveFinale(requesterId) {
     if (this.phase !== 'finale_negotiate' || !this.finale) {
-      return { error: 'الان مرحله فینال گلدن بالز نیست.' };
+      return { error: 'الان مرحله دوئل طلایی نیست.' };
     }
     if (requesterId !== this.room.hostId) {
       return { error: 'فقط میزبان می‌تواند فینال را ببندد.' };

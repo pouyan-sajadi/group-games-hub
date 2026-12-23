@@ -328,7 +328,7 @@
     const isMyUndo = g.undoPrevPlayerId === ctx.state.you;
     const label = isMyUndo
       ? '↩️ اشتباه زدم! (برگشت نوبت و زمان)'
-      : `↩️ اصلاح اشتباه @${escapeHtml(g.undoPrevPlayerUsername || '')} (میزبان)`;
+      : `↩️ اصلاح اشتباه <span dir="ltr">@${escapeHtml(g.undoPrevPlayerUsername || '')}</span> (میزبان)`;
     return `
       <div class="dw-undo-banner">
         <button id="btn-dw-undo-toast" type="button" class="btn dw-btn-undo">
@@ -357,7 +357,7 @@
 
     const cx = 180;
     const cy = 180;
-    const r = 118;
+    const r = 104;
 
     const coords = seats.map((s, idx) => {
       const angle = -Math.PI / 2 + (idx * 2 * Math.PI) / n;
@@ -462,7 +462,7 @@
 
     return `
       <div class="dw-circle-svg-wrap">
-        <svg viewBox="0 0 360 360" class="dw-circle-svg" role="img" aria-label="چیدمان دایره بازیکنان دُور">
+        <svg viewBox="-26 -16 412 392" class="dw-circle-svg" role="img" aria-label="چیدمان دایره بازیکنان دُور">
           <defs>
             <radialGradient id="dwRingGlow" cx="50%" cy="50%" r="50%">
               <stop offset="0%" stop-color="rgba(124, 58, 237, 0.16)" />
@@ -980,10 +980,10 @@
     const activeTeam = (g.teams || []).find((t) => t.id === g.activeTeamId);
     const reasonText =
       g.pauseReason === 'undo_misclick'
-        ? `↩️ نوبت به @${escapeHtml(g.activePlayerUsername || '')} برگشت و کلمه جدید آماده شد! زمان تیم بعدی کاملاً برگردانده شد.`
+        ? `↩️ نوبت به <span dir="ltr">@${escapeHtml(g.activePlayerUsername || '')}</span> برگشت و کلمه جدید آماده شد! زمان تیم بعدی کاملاً برگردانده شد.`
         : g.pauseReason === 'active_disconnected'
-        ? `📡 اتصال @${escapeHtml(g.activePlayerUsername || '')} قطع شد — تایمر بلافاصله قفل شد تا هیچ ثانیه‌ای نسوزد!`
-        : `⏸️ میزبان (@${escapeHtml(getHostUsername())}) بازی را موقتاً متوقف کرد. کلمه تا زمان ادامه مخفی می‌ماند.`;
+        ? `📡 اتصال <span dir="ltr">@${escapeHtml(g.activePlayerUsername || '')}</span> قطع شد — تایمر بلافاصله قفل شد تا هیچ ثانیه‌ای نسوزد!`
+        : `⏸️ میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) بازی را موقتاً متوقف کرد. کلمه تا زمان ادامه مخفی می‌ماند.`;
 
     container.innerHTML = `
       <main class="screen" data-dw-root="paused">

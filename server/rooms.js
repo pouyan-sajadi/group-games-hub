@@ -363,7 +363,10 @@ class Room {
       this.game && this.game.phase !== 'lobby' && this.game.phase !== 'game_over'
     );
 
-    const resolvedId = playerId && !this.players.has(playerId) ? playerId : generatePlayerId();
+    const resolvedId =
+      isValidClientPlayerId(playerId) && !this.players.has(playerId)
+        ? playerId
+        : generatePlayerId();
 
     const newPlayer = {
       id: resolvedId,
@@ -499,6 +502,56 @@ class Room {
     }
 
     this.broadcastState();
+  }
+
+  /**
+   * Unconditionally evict a player seat (e.g. after profile deletion) and close their socket.
+   */
+  evictPlayer(targetId) {
+    if (!this.players.has(targetId)) return false;
+
+    const ws = this.sockets.get(targetId);
+    if (ws) {
+      try {
+        ws.sendJSON({ type: 'profile_deleted' });
+      } catch (_) {}
+      this.sockets.delete(targetId);
+      try {
+        ws.close();
+      } catch (_) {}
+    }
+
+    this.players.delete(targetId);
+    this.lateJoinQueue = this.lateJoinQueue.filter((id) => id !== targetId);
+
+    if (this.pendingJoinRequest && this.pendingJoinRequest.targetPlayerId === targetId) {
+      this._activateNextLateJoin();
+    } else if (this.pendingJoinRequest && this.pendingJoinRequest.approverId === targetId) {
+      this._handleLateJoinTimeout();
+    }
+
+    if (this.players.size === 0) {
+      this.clearPendingLateJoins();
+      this.game.clearTimers();
+      rooms.delete(this.code);
+      return true;
+    }
+
+    if (this.hostId === targetId) {
+      const next =
+        this.getActivePlayers().find((p) => p.connected) || this.getActivePlayers()[0];
+      if (next) this.hostId = next.id;
+    }
+
+    if (this.game && typeof this.game.onPlayerRemoved === 'function') {
+      this.game.onPlayerRemoved(targetId);
+    } else if (this.game && typeof this.game.onPlayerDisconnected === 'function') {
+      this.game.onPlayerDisconnected(targetId);
+    }
+
+    this.touch();
+    this.broadcastState();
+    return true;
   }
 
   setPlayerTeam(requesterId, targetId, team) {
@@ -780,11 +833,15 @@ class Room {
   }
 }
 
+function isValidClientPlayerId(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]{6,48}$/.test(id);
+}
+
 function createRoom(rawUsername, playerId, wsClient, gameType = 'headsup') {
   const code = generateRoomCode();
   const cleanUsername = persistence.normalizeUsername(rawUsername);
   const hostPlayer = {
-    id: playerId || generatePlayerId(),
+    id: isValidClientPlayerId(playerId) ? playerId : generatePlayerId(),
     username: cleanUsername,
     name: cleanUsername,
     team: 'blue',
@@ -808,22 +865,53 @@ function getRoom(code) {
   return rooms.get(String(code || '').trim());
 }
 
-// Clean up idle rooms older than 4 hours
+/**
+ * Eject all active seats & sockets belonging to a deleted username across every room
+ * so deleted accounts cannot remain in active games or resurrect on game_over.
+ */
+function removeUsernameFromAllRooms(rawUsername) {
+  const clean = persistence.cleanUsernameInput(rawUsername);
+  if (!clean) return 0;
+  let removed = 0;
+  for (const room of Array.from(rooms.values())) {
+    const matchingIds = [];
+    for (const p of room.players.values()) {
+      if (p && p.username === clean) matchingIds.push(p.id);
+    }
+    for (const pid of matchingIds) {
+      if (room.evictPlayer(pid)) removed += 1;
+    }
+  }
+  return removed;
+}
+
+// Clean up empty rooms after 30 minutes of inactivity, and any idle room older than 4 hours
 const cleanupInterval = setInterval(() => {
-  const cutoff = Date.now() - 4 * 60 * 60 * 1000;
+  const now = Date.now();
+  const emptyCutoff = now - 30 * 60 * 1000;
+  const maxCutoff = now - 4 * 60 * 60 * 1000;
   for (const [code, room] of rooms.entries()) {
-    if (room.lastActivityAt < cutoff && room.sockets.size === 0) {
+    const expiredEmpty = room.sockets.size === 0 && room.lastActivityAt < emptyCutoff;
+    const expiredMax = room.lastActivityAt < maxCutoff;
+    if (expiredEmpty || expiredMax) {
       room.clearPendingLateJoins();
       room.game.clearTimers();
+      for (const ws of room.sockets.values()) {
+        try {
+          ws.close();
+        } catch (_) {}
+      }
+      room.sockets.clear();
       rooms.delete(code);
     }
   }
-}, 15 * 60 * 1000);
+}, 10 * 60 * 1000);
 if (cleanupInterval.unref) cleanupInterval.unref();
 
 module.exports = {
   Room,
   createRoom,
   getRoom,
+  removeUsernameFromAllRooms,
   rooms,
 };

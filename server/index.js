@@ -3,7 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { attachWebSocketServer } = require('./ws');
-const { createRoom, getRoom } = require('./rooms');
+const { createRoom, getRoom, removeUsernameFromAllRooms } = require('./rooms');
 const { getGameCatalog } = require('./games/registry');
 const persistence = require('./platform/persistence');
 const { getCategoryList, getWordsForCategory } = require('../data/farsi-words');
@@ -20,6 +20,56 @@ const MIME_TYPES = {
   '.png': 'image/png',
   '.ico': 'image/x-icon',
 };
+
+const DELETE_RATE_WINDOW_MS = 10 * 60 * 1000;
+const DELETE_RATE_MAX = 5;
+const deleteRateByIp = new Map();
+
+function getClientIp(req) {
+  const xff = req.headers && req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    return xff.split(',')[0].trim();
+  }
+  return (req.socket && req.socket.remoteAddress) || 'unknown';
+}
+
+function checkDeleteRateLimit(req) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const windowStart = now - DELETE_RATE_WINDOW_MS;
+  const stamps = (deleteRateByIp.get(ip) || []).filter((ts) => ts > windowStart);
+  if (stamps.length >= DELETE_RATE_MAX) {
+    deleteRateByIp.set(ip, stamps);
+    return false;
+  }
+  stamps.push(now);
+  deleteRateByIp.set(ip, stamps);
+  if (deleteRateByIp.size > 2000) {
+    for (const [k, list] of deleteRateByIp.entries()) {
+      const kept = list.filter((ts) => ts > windowStart);
+      if (kept.length === 0) deleteRateByIp.delete(k);
+      else deleteRateByIp.set(k, kept);
+    }
+  }
+  return true;
+}
+
+function isSameOrigin(req) {
+  const origin = req.headers && req.headers.origin;
+  if (!origin) return true;
+  const host = String(
+    (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0]
+  )
+    .trim()
+    .toLowerCase();
+  if (!host) return false;
+  try {
+    const originHost = new URL(origin).host.toLowerCase();
+    return originHost === host;
+  } catch (_) {
+    return false;
+  }
+}
 
 function sendJSON(res, status, data) {
   res.writeHead(status, {
@@ -110,9 +160,45 @@ const server = http.createServer(async (req, res) => {
     let decodedUsername = rawSegment;
     try {
       decodedUsername = decodeURIComponent(rawSegment);
-    } catch (_) {}
+    } catch (_) {
+      return sendJSON(res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
+    }
+    if (!decodedUsername || decodedUsername.includes('/') || decodedUsername.includes('\\')) {
+      return sendJSON(res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
+    }
     const result = await persistence.getMemberProfile(decodedUsername);
     return sendJSON(res, result.status || (result.ok ? 200 : 404), result);
+  }
+
+  if (pathname.startsWith('/api/members/') && method === 'DELETE') {
+    const rawSegment = pathname.slice('/api/members/'.length);
+    let decodedUsername = rawSegment;
+    try {
+      decodedUsername = decodeURIComponent(rawSegment);
+    } catch (_) {
+      return sendJSON(res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
+    }
+    if (!decodedUsername || decodedUsername.includes('/') || decodedUsername.includes('\\')) {
+      return sendJSON(res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
+    }
+    if (!isSameOrigin(req)) {
+      return sendJSON(res, 403, { ok: false, error: 'درخواست غیرمجاز است.' });
+    }
+    const token = req.headers && req.headers['x-member-token'];
+    if (!persistence.verifyMemberToken(decodedUsername, token)) {
+      return sendJSON(res, 403, { ok: false, error: 'احراز هویت برای حذف پروفایل نامعتبر است.' });
+    }
+    if (!checkDeleteRateLimit(req)) {
+      return sendJSON(res, 429, {
+        ok: false,
+        error: 'تعداد درخواست‌های حذف بیش از حد مجاز است. لطفاً چند دقیقه بعد دوباره امتحان کن.',
+      });
+    }
+    const result = await persistence.deleteMember(decodedUsername);
+    if (result.ok) {
+      removeUsernameFromAllRooms(result.username || decodedUsername);
+    }
+    return sendJSON(res, result.status || (result.ok ? 200 : 400), result);
   }
 
   // Static files from /public
@@ -120,7 +206,7 @@ const server = http.createServer(async (req, res) => {
   filePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, '');
   const fullPath = path.join(PUBLIC_DIR, filePath);
 
-  if (!fullPath.startsWith(PUBLIC_DIR)) {
+  if (fullPath !== PUBLIC_DIR && !fullPath.startsWith(PUBLIC_DIR + path.sep)) {
     res.writeHead(403);
     res.end('Forbidden');
     return;
@@ -791,7 +877,7 @@ function getLocalIP() {
 
 if (require.main === module) {
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`\n🎉 Group Games Server (هدزآپ فارسی) running!`);
+    console.log(`\n🎉 Group Games Server (بازی‌های دورهمی) running!`);
     console.log(`   Local:   http://localhost:${PORT}`);
     console.log(`   Network: http://${getLocalIP()}:${PORT}\n`);
   });

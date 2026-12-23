@@ -5,7 +5,7 @@ const {
   getGestureMeta,
 } = require('../../data/fakin-it-prompts');
 
-const MIN_PLAYERS = 1; // TEMP: lowered from 4 for solo/small testing
+const MIN_PLAYERS = 4;
 const MAX_PLAYERS = 16;
 const TASKS_PER_ROUND = 3;
 const COUNTDOWN_DURATION_MS = 3000;

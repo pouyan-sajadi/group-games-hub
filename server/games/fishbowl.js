@@ -409,10 +409,8 @@ class FishbowlGame {
       return { error: 'الان نوبت آماده شروع نیست.' };
     }
     const isActivePlayer = requesterId === this.activePlayerId;
-    const isHostFallback =
-      requesterId === this.room.hostId && !this._isPlayerConnected(this.activePlayerId);
-    if (!isActivePlayer && !isHostFallback) {
-      return { error: 'الان فقط بازیکن نوبت فعلی می‌تواند نوبت را شروع کند.' };
+    if (!isActivePlayer) {
+      return { error: 'الان فقط بازیکن نوبت فعلی می‌تواند نوبت را شروع کند. اگر آفلاین است، میزبان می‌تواند نوبتش را رد کند.' };
     }
 
     if (this.bowlDeck.length === 0) {
@@ -670,7 +668,10 @@ class FishbowlGame {
       const carryRoomPlayer = carryId ? this.room.players.get(carryId) : null;
       const carryState = carryId ? this.playersState.get(carryId) : null;
       const canCarryOver = Boolean(
-        carrySec >= 3 && carryRoomPlayer && (!carryState || !carryState.removed)
+        carrySec >= 3 &&
+          carryRoomPlayer &&
+          (!carryState || !carryState.removed) &&
+          this._isPlayerConnected(carryId)
       );
 
       this.carryOverSeconds = 0;
@@ -811,10 +812,33 @@ class FishbowlGame {
     this.blueOrder = this.blueOrder.filter((id) => id !== removedId);
     this.redOrder = this.redOrder.filter((id) => id !== removedId);
 
+    if (this.carryOverPlayerId === removedId) {
+      this.carryOverSeconds = 0;
+      this.carryOverPlayerId = null;
+    }
+
     if (this.phase === 'word_submission') {
       if (this.allWords.length >= 1 && this._haveAllConnectedSubmitted()) {
         this._startRound1FromBowl();
       }
+      return;
+    }
+
+    if ((this.phase === 'turn_ready' || this.phase === 'turn_active') && this.activePlayerId === removedId) {
+      this.clearTimers();
+      if (this.phase === 'turn_active' && this.currentWord) {
+        this.bowlDeck.unshift(this.currentWord);
+        this.bowlDeck = cryptoShuffle(this.bowlDeck);
+        this.currentWord = null;
+      }
+      this.turnEndsAt = null;
+      if (this.blueOrder.length === 0 && this.redOrder.length === 0) {
+        this._enterGameOver();
+        return;
+      }
+      this._advanceToNextTurn();
+      this.phase = 'turn_ready';
+      this.broadcast();
     }
   }
 

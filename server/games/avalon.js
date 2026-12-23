@@ -1,15 +1,10 @@
 const crypto = require('crypto');
 
-const MIN_PLAYERS = 1; // TEMP: lowered from 5 for solo/small testing
+const MIN_PLAYERS = 5;
 const MAX_PLAYERS = 12;
 const MAX_REJECT_STREAK = 5;
 
 const QUEST_CONFIGS = {
-  // TEMP test configs for 1-4 players (real Avalon is 5-12 players)
-  1: { good: 1, evil: 0, quests: [1, 1, 1, 1, 1], twoFailsQuest4: false },
-  2: { good: 1, evil: 1, quests: [1, 2, 1, 2, 2], twoFailsQuest4: false },
-  3: { good: 2, evil: 1, quests: [2, 2, 2, 2, 2], twoFailsQuest4: false },
-  4: { good: 3, evil: 1, quests: [2, 3, 2, 3, 3], twoFailsQuest4: false },
   // Official Avalon 5-12 player table
   5: { good: 3, evil: 2, quests: [2, 3, 2, 3, 3], twoFailsQuest4: false },
   6: { good: 4, evil: 2, quests: [2, 3, 4, 3, 4], twoFailsQuest4: false },
@@ -917,9 +912,12 @@ class AvalonGame {
 
   _getEligibleAssassinationTargetIds(actorId) {
     // Cannot pick known Evil teammates (assassin, morgana, mordred, minion);
-    // CAN pick Oberon or any Good player (and never self)!
+    // CAN pick Oberon or any Good player (exclude actorId only if actor is Evil,
+    // so if all Evil players disconnect and Host happens to be Merlin, Merlin remains targetable).
+    const actorRole = this.roles.get(actorId);
+    const actorIsEvil = Boolean(actorRole && actorRole.team === 'evil');
     return this.participantIds.filter((pid) => {
-      if (pid === actorId) return false;
+      if (actorIsEvil && pid === actorId) return false;
       const r = this.roles.get(pid);
       if (!r) return false;
       return r.team === 'good' || r.id === 'oberon';

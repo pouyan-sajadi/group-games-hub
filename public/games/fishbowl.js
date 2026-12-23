@@ -552,7 +552,7 @@
               isActiveMe
                 ? 'گوشی رو طوری دستت بگیر که بقیه صفحه رو نبینن! هر کلمه رو تیم خودت درست حدس زد دکمه سبز رو بزن.'
                 : activeOffline
-                ? `⚠️ @${escapeHtml(g.activePlayerUsername || '')} الان آفلاینه — میزبان (@${escapeHtml(getHostUsername())}) می‌تونه نوبتش رو رد کنه.`
+                ? `⚠️ <span dir="ltr">@${escapeHtml(g.activePlayerUsername || '')}</span> الان آفلاینه — میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) می‌تونه نوبتش رو رد کنه.`
                 : 'آماده باش! فقط هم‌تیمی‌ها حدس می‌زنن و تیم مقابل حواسش به رعایت قانون این دوره.'
             }
           </p>
@@ -580,11 +580,6 @@
           isHost
             ? `
           <div class="row" style="flex-wrap:wrap;">
-            ${
-              !isActiveMe && activeOffline
-                ? '<button id="btn-fb-host-start" type="button" class="btn btn-primary btn-sm grow">▶️ شروع (میزبان)</button>'
-                : ''
-            }
             <button id="btn-fb-skip-turn" type="button" class="btn btn-secondary btn-sm grow">
               ⏭️ رد کردن این نفر
             </button>
@@ -604,13 +599,6 @@
     const startBtn = document.getElementById('btn-fb-start-turn');
     if (startBtn) {
       startBtn.addEventListener('click', () => {
-        ctx.ensureAudio();
-        ctx.sendWS({ type: 'fb_start_turn' });
-      });
-    }
-    const hostStartBtn = document.getElementById('btn-fb-host-start');
-    if (hostStartBtn) {
-      hostStartBtn.addEventListener('click', () => {
         ctx.ensureAudio();
         ctx.sendWS({ type: 'fb_start_turn' });
       });

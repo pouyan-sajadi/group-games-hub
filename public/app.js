@@ -104,6 +104,8 @@
       loading: false,
       error: '',
       data: null,
+      confirmingDelete: false,
+      deleting: false,
     },
     // Solo quick mode state
     solo: {
@@ -250,12 +252,10 @@
   function updateForeheadViewport() {
     const vv = window.visualViewport;
     const useVV = vv && Math.abs((vv.scale || 1) - 1) < 0.05;
-    const vpW = Math.round(
-      (useVV ? vv.width : window.innerWidth) || document.documentElement.clientWidth || 390
-    );
-    const vpH = Math.round(
-      (useVV ? vv.height : window.innerHeight) || document.documentElement.clientHeight || 844
-    );
+    const winW = window.innerWidth || document.documentElement.clientWidth || 390;
+    const winH = window.innerHeight || document.documentElement.clientHeight || 844;
+    const vpW = Math.round(useVV && vv.width ? Math.min(vv.width, winW) : winW);
+    const vpH = Math.round(useVV && vv.height ? Math.min(vv.height, winH) : winH);
     const isPortrait = vpH > vpW;
     const longSide = Math.max(vpW, vpH);
     const shortSide = Math.min(vpW, vpH);
@@ -550,6 +550,21 @@
         return;
       }
 
+      if (msg.type === 'profile_deleted') {
+        state.sessionReplaced = true;
+        clearTimeout(state.reconnectTimer);
+        state.reconnectTimer = null;
+        cleanupActiveSession(true, { closeSocket: true });
+        localStorage.removeItem('gg_username');
+        localStorage.removeItem('gg_memberToken');
+        state.username = '';
+        state.view = 'auth';
+        setRouteUrl('/', { replace: true });
+        render();
+        showToast('پروفایل شما حذف شد و نام کاربری آزاد گردید.');
+        return;
+      }
+
       if (msg.type === 'state') {
         const wasAutoRejoining = state.autoRejoining;
         const wasInRoom = state.view === 'room';
@@ -656,7 +671,7 @@
       clearTimeout(state.syncWatchdogTimer);
       state.syncWatchdogTimer = null;
       updateConnectionIndicators();
-      if (!state.sessionReplaced && state.view === 'room' && state.room) {
+      if (!ws._intentionalClose && !state.sessionReplaced && state.view === 'room' && state.room) {
         clearTimeout(state.reconnectTimer);
         state.reconnectTimer = setTimeout(() => connectWS(), 1800);
       }
@@ -742,7 +757,7 @@
     sendWS({ type: 'word_action', action });
   }
 
-  function cleanupActiveSession(alreadyLeft = false) {
+  function cleanupActiveSession(alreadyLeft = false, { closeSocket = false } = {}) {
     tilt.stop();
     releaseWakeLock();
     unlockLandscape();
@@ -773,11 +788,32 @@
     clearRoomSession();
     state.showQr = false;
     state.showGameSwitcher = false;
-    if (!alreadyLeft && state.room && state.ws && state.ws.readyState === WebSocket.OPEN) {
+    const activeWs = state.ws;
+    const sentLeave = Boolean(
+      !alreadyLeft && state.room && activeWs && activeWs.readyState === WebSocket.OPEN
+    );
+    if (sentLeave) {
       sendWS({ type: 'leave_room' });
     }
     state.room = null;
     state.game = null;
+    if (closeSocket && activeWs) {
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = null;
+      activeWs._intentionalClose = true;
+      state.ws = null;
+      state.connected = false;
+      const closeFn = () => {
+        try {
+          activeWs.close();
+        } catch (_) {}
+      };
+      if (sentLeave) {
+        setTimeout(closeFn, 80);
+      } else {
+        closeFn();
+      }
+    }
   }
 
   function leaveToHome(alreadyLeft = false) {
@@ -790,6 +826,7 @@
   function signOutUser() {
     cleanupActiveSession(false);
     localStorage.removeItem('gg_username');
+    localStorage.removeItem('gg_memberToken');
     state.username = '';
     state.authInput = '';
     state.authError = '';
@@ -841,6 +878,9 @@
       state.authError = '';
       state.authErrorKind = null;
       localStorage.setItem('gg_username', handle);
+      if (data.token) {
+        localStorage.setItem('gg_memberToken', data.token);
+      }
       showToast(mode === 'register' ? `خوش اومدی @${handle}! 🎉` : `خوش برگشتی @${handle}! 👋`);
       const routeAfterAuth = parseRoute();
       if (routeAfterAuth.type === 'room') {
@@ -873,6 +913,8 @@
       loading: true,
       error: '',
       data: null,
+      confirmingDelete: false,
+      deleting: false,
     };
     state.view = 'profile';
     if (!skipHistory) {
@@ -895,6 +937,75 @@
     } catch (_) {
       state.profile.loading = false;
       state.profile.error = 'خطا در دریافت اطلاعات پروفایل.';
+      render();
+    }
+  }
+
+  async function deleteOwnProfile() {
+    const target = (state.username || '').trim();
+    if (!target || state.profile.deleting) return;
+
+    state.profile.deleting = true;
+    render();
+
+    try {
+      let memberToken = (localStorage.getItem('gg_memberToken') || '').trim();
+      if (!memberToken) {
+        // Silently refresh HMAC token once for pre-deploy logged-in sessions
+        const refreshRes = await fetch('/api/members/signin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: target }),
+        });
+        const refreshData = await refreshRes.json().catch(() => ({}));
+        if (refreshRes.ok && refreshData.ok && refreshData.token) {
+          memberToken = refreshData.token;
+          localStorage.setItem('gg_memberToken', memberToken);
+        }
+      }
+
+      const res = await fetch(`/api/members/${encodeURIComponent(target)}`, {
+        method: 'DELETE',
+        headers: memberToken ? { 'X-Member-Token': memberToken } : {},
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        state.profile.deleting = false;
+        showToast(data.error || 'حذف پروفایل با خطا مواجه شد. دوباره امتحان کن.');
+        render();
+        return;
+      }
+
+      // Cleanly leave any room (flushing leave_room before deferred close) and wipe local identity
+      cleanupActiveSession(false, { closeSocket: true });
+      localStorage.removeItem('gg_username');
+      localStorage.removeItem('gg_memberToken');
+      localStorage.removeItem('gg_playerId');
+      sessionStorage.removeItem('gg_playerId');
+      playerId = Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4);
+      localStorage.setItem('gg_playerId', playerId);
+      state.you = playerId;
+      state.username = '';
+      state.authInput = '';
+      state.authError = '';
+      state.authErrorKind = null;
+      state.authTab = 'signin';
+      state.profile = {
+        username: '',
+        returnView: 'home',
+        loading: false,
+        error: '',
+        data: null,
+        confirmingDelete: false,
+        deleting: false,
+      };
+      state.view = 'auth';
+      setRouteUrl('/', { replace: true });
+      render();
+      showToast('پروفایل شما حذف شد و نام کاربری آزاد گردید.');
+    } catch (_) {
+      state.profile.deleting = false;
+      showToast('ارتباط با سرور برقرار نشد. اینترنت رو چک کن.');
       render();
     }
   }
@@ -1206,10 +1317,10 @@
     if (gameType === 'public-goods') {
       return {
         id: 'public-goods',
-        nameFa: 'صندوق حبابی و گلدن بالز',
+        nameFa: 'صندوق حبابی و دوئل طلایی',
         nameEn: 'Bubble Pot & Golden Balls',
         emoji: '💰',
-        descriptionFa: 'با ۲۰ سکه شروع کن! اگه کل صندوق بین کف و سقف بمونه سکه‌هات ۲× می‌شه؛ کم باشه مالیات رکود روی ۰ و زیاد باشه حباب می‌ترکه — آخرش فینال تقسیم یا دزدی!',
+        descriptionFa: 'با ۲۰ سکه شروع کن! اگه کل صندوق بین کف و سقف بمونه سکه‌هات ۲× می‌شه؛ کم باشه مالیات رکود و زیاد باشه حباب می‌ترکه — آخرش دوئل طلایی (تقسیم یا دزدی)!',
       };
     }
     if (gameType === 'werewords-insider') {
@@ -1259,10 +1370,10 @@
     }
     return {
       id: gameType || 'headsup',
-      nameFa: 'هدزآپ فارسی',
+      nameFa: 'هدزآپ',
       nameEn: 'Farsi Heads Up!',
       emoji: '🎯',
-      descriptionFa: 'گوشی رو بذار روی پیشونیت و با راهنمایی دوستات و تکون دادن سر کلمه‌های فارسی رو حدس بزن!',
+      descriptionFa: 'گوشی رو بذار روی پیشونیت و با راهنمایی دوستات و تکون دادن سر، کلمه‌های فارسی رو حدس بزن!',
     };
   }
 
@@ -1476,7 +1587,7 @@
         <div class="hero">
           <div class="hero-badge">🎉 بازی‌های گروهی ۲ تا ۱۶ نفره</div>
           <h1>بازی‌های دورهمی</h1>
-          <p>بدون نیاز به رمز عبور — فقط با نام کاربریت وارد جمع دوستان شو!</p>
+          <p>بازی‌های دورهمی و گروهی با موبایل برای جمع‌های حضوری — هرکی با گوشی خودش، بدون نیاز به رمز عبور!</p>
         </div>
 
         <section class="card">
@@ -1501,7 +1612,7 @@
             maxlength="32"
             autocomplete="off"
             autocapitalize="none"
-            placeholder="نام کاربری"
+            placeholder="نام کاربری خود را بنویسید"
             value="${escapeHtml(state.authInput)}"
           />
 
@@ -1514,7 +1625,7 @@
                 ? '⏳ در حال بررسی...'
                 : isRegister
                 ? '✨ ساخت نام کاربری و شروع'
-                : '🔑 ورود به هاب بازی‌ها'
+                : '🔑 ورود به بازی‌ها'
             }
           </button>
 
@@ -1588,7 +1699,7 @@
         : [
             {
               id: 'headsup',
-              nameFa: 'هدزآپ فارسی',
+              nameFa: 'هدزآپ',
               emoji: '🎯',
               minPlayers: 2,
               maxPlayers: 16,
@@ -1604,11 +1715,11 @@
             },
             {
               id: 'public-goods',
-              nameFa: 'صندوق حبابی و گلدن بالز',
+              nameFa: 'صندوق حبابی و دوئل طلایی',
               emoji: '💰',
               minPlayers: 2,
               maxPlayers: 16,
-              descriptionFa: 'کف و سقف حبابی، سود ۲× روی شرط خودت، مالیات رکود روی ۰ و فینال تقسیم یا دزدی!',
+              descriptionFa: 'کف و سقف حبابی، سود ۲× روی شرط خودت، مالیات رکود روی ۰ و دوئل طلایی (تقسیم یا دزدی)!',
             },
             {
               id: 'werewords-insider',
@@ -1622,7 +1733,7 @@
               id: 'fakin-it',
               nameFa: 'تابلو نکن!',
               emoji: '🕵️',
-              minPlayers: 1, // TEMP: lowered from 4 for solo/small testing
+              minPlayers: 4,
               maxPlayers: 16,
               descriptionFa: 'همه همزمان یه حرکت حضوری انجام می‌دن جز جاسوس! کی داره از رو بقیه تقلید می‌کنه؟',
             },
@@ -1630,7 +1741,7 @@
               id: 'avalon',
               nameFa: 'آوالون',
               emoji: '⚔️',
-              minPlayers: 1, // TEMP: lowered from 5 for solo/small testing
+              minPlayers: 5,
               maxPlayers: 12,
               descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
             },
@@ -1672,9 +1783,9 @@
         </div>
 
         <div class="hero" style="padding-top: 4px;">
-          <div class="hero-badge">🎉 هاب بازی‌های دورهمی ۲ تا ۱۶ نفره</div>
+          <div class="hero-badge">🎉 بازی‌های دورهمی ۲ تا ۱۶ نفره • هرکی با گوشی خودش</div>
           <h1>بازی‌های دورهمی</h1>
-          <p>بازی مورد نظرت رو انتخاب کن، اتاق بساز و لینک یا کد رو بفرست برای دوستات!</p>
+          <p>یه بازی انتخاب کن و اتاق بساز، یا کد ۴ رقمی اتاق دوستات رو بزن و وارد شو!</p>
         </div>
 
         <section class="card">
@@ -1689,9 +1800,9 @@
                 const isSelected = g.id === selectedGame.id;
                 const shortSub =
                   g.id === 'stop-clock'
-                    ? 'شمارش معکوس پنهان و حذفی'
+                    ? 'شمارش معکوس پنهان و حذفی — کی دقیق‌تر استاپ می‌زنه؟'
                     : g.id === 'public-goods'
-                    ? 'کف و سقف حبابی، سود ۲× روی شرط خودت و فینال گلدن بالز!'
+                    ? 'صندوق حبابی با سود ۲× و دوئل طلایی (تقسیم یا دزدی)!'
                     : g.id === 'werewords-insider'
                     ? 'سوال بله و نه، گرگینه و مرلین!'
                     : g.id === 'fakin-it'
@@ -1702,7 +1813,7 @@
                     ? 'توضیح آزاد، ۱ کلمه و پانتومیم با کلمه‌های خودتون!'
                     : g.id === 'dowr'
                     ? 'تیم‌های ۲ نفره روبه‌روی هم با تایمر شطرنجی!'
-                    : 'حدس کلمه فارسی روی پیشونی';
+                    : 'گوشی روی پیشونی و حدس کلمه با راهنمایی دوستان';
                 return `
                   <button
                     type="button"
@@ -1726,7 +1837,7 @@
             🚀 ساخت اتاق ${escapeHtml(selectedGame.emoji)} ${escapeHtml(selectedGame.nameFa)}
           </button>
 
-          <div class="divider">یا ورود به اتاق دوستان</div>
+          <div class="divider">یا با کد اتاق دوستات وارد شو</div>
 
           <div class="row">
             <input
@@ -1735,11 +1846,11 @@
               type="tel"
               inputmode="numeric"
               maxlength="5"
-              placeholder="کد اتاق"
+              placeholder="کد ۴ رقمی"
               value="${escapeHtml(state.joinCode)}"
             />
             <button id="btn-join-room" class="btn btn-green" style="width: 42%">
-              ورود
+              ورود به اتاق
             </button>
           </div>
         </section>
@@ -1799,7 +1910,7 @@
     return `
       <section class="card hub-roadmap-card">
         <div class="card-title" style="margin-bottom: 10px;">
-          <span>🕹️ بازی‌های آینده این هاب</span>
+          <span>🕹️ بازی‌های آینده</span>
           <span class="hub-pill-live">${toFarsiDigits(liveCount)} بازی فعال</span>
         </div>
         <div class="hub-games-list">
@@ -1930,6 +2041,49 @@
                     .join('')
             }
           </section>
+
+          ${
+            state.username && member.username === state.username
+              ? `
+          <section class="card danger-zone-card">
+            <div class="card-title danger-zone-title">⚠️ حذف پروفایل</div>
+            <div class="danger-zone-desc">
+              اگه دیگه به این حساب نیاز نداری یا می‌خوای این نام کاربری برای نفر دیگه آزاد بشه، می‌تونی پروفایلت رو پاک کنی.
+            </div>
+            ${
+              !p.confirmingDelete
+                ? `
+              <button id="btn-profile-delete-open" type="button" class="btn btn-danger btn-sm" style="width: 100%; min-height: 44px;">
+                🗑️ حذف پروفایل و آزاد کردن نام کاربری
+              </button>
+            `
+                : `
+              <div class="danger-confirm-box" role="alert">
+                <div class="danger-confirm-title">⚠️ حذف پروفایل دائمی است!</div>
+                <div class="danger-confirm-text">
+                  با حذف پروفایل، تمام سابقه بازی‌ها، زمان بازی و امتیازات
+                  <span dir="ltr" style="color:#fef08a; font-weight:800;">@${escapeHtml(member.username)}</span>
+                  برای همیشه پاک می‌شه و این نام کاربری برای بقیه آزاد می‌شه.
+                </div>
+                <div class="danger-confirm-actions">
+                  <button id="btn-profile-delete-cancel" type="button" class="btn btn-secondary btn-sm" ${
+                    p.deleting ? 'disabled' : ''
+                  }>
+                    انصراف
+                  </button>
+                  <button id="btn-profile-delete-confirm" type="button" class="btn btn-danger btn-sm" ${
+                    p.deleting ? 'disabled' : ''
+                  }>
+                    ${p.deleting ? '⏳ در حال حذف...' : '🗑️ بله، برای همیشه حذف کن'}
+                  </button>
+                </div>
+              </div>
+            `
+            }
+          </section>
+        `
+              : ''
+          }
         `
             : ''
         }
@@ -1942,6 +2096,24 @@
     const profHomeBtn = document.getElementById('btn-profile-home');
     if (profHomeBtn) {
       profHomeBtn.addEventListener('click', () => navigateHome());
+    }
+    const delOpenBtn = document.getElementById('btn-profile-delete-open');
+    if (delOpenBtn) {
+      delOpenBtn.addEventListener('click', () => {
+        state.profile.confirmingDelete = true;
+        render();
+      });
+    }
+    const delCancelBtn = document.getElementById('btn-profile-delete-cancel');
+    if (delCancelBtn) {
+      delCancelBtn.addEventListener('click', () => {
+        state.profile.confirmingDelete = false;
+        render();
+      });
+    }
+    const delConfirmBtn = document.getElementById('btn-profile-delete-confirm');
+    if (delConfirmBtn) {
+      delConfirmBtn.addEventListener('click', () => deleteOwnProfile());
     }
   }
 
@@ -2370,10 +2542,6 @@
     const avOberon = typeof settings.avOberon === 'boolean' ? settings.avOberon : false;
     const avPlayerCount = players.length;
     const AV_CONFIGS = {
-      1: { good: 1, evil: 0, quests: [1, 1, 1, 1, 1], twoFails: false },
-      2: { good: 1, evil: 1, quests: [1, 2, 1, 2, 2], twoFails: false },
-      3: { good: 2, evil: 1, quests: [2, 2, 2, 2, 2], twoFails: false },
-      4: { good: 3, evil: 1, quests: [2, 3, 2, 3, 3], twoFails: false },
       5: { good: 3, evil: 2, quests: [2, 3, 2, 3, 3], twoFails: false },
       6: { good: 4, evil: 2, quests: [2, 3, 4, 3, 4], twoFails: false },
       7: { good: 4, evil: 3, quests: [2, 3, 3, 4, 4], twoFails: true },
@@ -2513,7 +2681,7 @@
                                         isHost
                                           ? `
                                         <div class="row" style="gap:4px;">
-                                          <select class="dw-move-select" data-dw-move-player="${p.id}" aria-label="تغییر تیم">
+                                          <select class="dw-move-select" data-dw-move-player="${escapeHtml(p.id)}" aria-label="تغییر تیم">
                                             ${DOWR_TEAM_META.map(
                                               (opt) =>
                                                 `<option value="${opt.id}" ${tm.id === opt.id ? 'selected' : ''}>${opt.emoji} ${toFarsiDigits(opt.id + 1)}</option>`
@@ -2521,7 +2689,7 @@
                                           </select>
                                           ${
                                             !isMe
-                                              ? `<button class="mini-icon-btn" data-kick="${p.id}" title="حذف">✕</button>`
+                                              ? `<button class="mini-icon-btn" data-kick="${escapeHtml(p.id)}" title="حذف">✕</button>`
                                               : ''
                                           }
                                         </div>
@@ -2595,7 +2763,7 @@
             ? `
           <section class="card sc-lobby-card">
             <div class="card-title" style="margin-bottom: 8px;">
-              <span>⏱️ تنظیمات ساعت مخفی (Stop Clock)</span>
+              <span>⏱️ تنظیمات ساعت مخفی</span>
               ${
                 !isHost
                   ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>'
@@ -2638,7 +2806,7 @@
             ? `
           <section class="card pg-lobby-card">
             <div class="card-title">
-              <span>💰 تنظیمات صندوق حبابی و گلدن بالز</span>
+              <span>💰 تنظیمات صندوق حبابی و دوئل طلایی</span>
               ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
             </div>
             <p class="pg-lobby-desc">
@@ -2691,7 +2859,7 @@
 
             <div class="toggle-row">
               <div>
-                <div class="toggle-text">🏆 فینال گلدن بالز (تقسیم یا دزدی)</div>
+                <div class="toggle-text">🏆 دوئل طلایی (تقسیم یا دزدی)</div>
                 <div class="toggle-sub">۲ نفر اول سر کل سکه‌هاشون رو در رو تصمیم می‌گیرن</div>
               </div>
               <label class="switch">
@@ -2833,10 +3001,10 @@
             </div>
 
             ${
-              fiPlayerCount < 1
+              fiPlayerCount < 4
                 ? `
               <div class="ww-comp-pill warn">
-                ⚠️ برای شروع حداقل ۱ بازیکن لازمه (الان ${toFarsiDigits(fiPlayerCount)} نفر در اتاق هستن)
+                ⚠️ برای شروع حداقل ۴ بازیکن لازمه (الان ${toFarsiDigits(fiPlayerCount)} نفر در اتاق هستن)
               </div>
             `
                 : `
@@ -2908,10 +3076,10 @@
             </div>
 
             ${
-              avPlayerCount < 1
+              avPlayerCount < 5
                 ? `
               <div class="ww-comp-pill warn">
-                ⚠️ حداقل ۱ بازیکن در اتاق لازم است
+                ⚠️ برای شروع آوالون حداقل ۵ بازیکن لازمه (الان ${toFarsiDigits(avPlayerCount)} نفر در اتاق هستن)
               </div>
             `
                 : avPlayerCount > 12
@@ -2921,11 +3089,6 @@
               </div>
             `
                 : `
-              ${
-                avPlayerCount < 5
-                  ? '<div class="av-test-mode-pill">🧪 حالت تست (پیشنهادی برای جمع واقعی: ۵ تا ۱۲ نفر)</div>'
-                  : ''
-              }
               <div class="ww-comp-pill ok av-comp-box">
                 <div>🎭 ترکیب ${toFarsiDigits(avPlayerCount)} نفر: <strong>🔵 ${toFarsiDigits(avCfg.good)} خوب</strong> در برابر <strong>🔴 ${toFarsiDigits(avCfg.evil)} بد</strong></div>
                 <div class="av-comp-roles">🔵 ${avGoodRoles.join(' • ') || '—'}</div>
@@ -3027,7 +3190,7 @@
 
             <div class="toggle-row">
               <div>
-                <div class="toggle-text">⏭️ اجازه رد کردن کلمه (Pass)</div>
+                <div class="toggle-text">⏭️ اجازه رد کردن کلمه</div>
                 <div class="toggle-sub">روشن: اگه کلمه‌ای سخت بود می‌شه ردش کرد و برگرده تو تنگ ماهی • خاموش: هر کلمه اومد باید همون رو بگی!</div>
               </div>
               <label class="switch">
@@ -3047,7 +3210,7 @@
             <ol class="ww-rules-list">
               <li>تیم‌های ۲ نفره دقیقاً <strong>روبه‌روی هم تو دایره</strong> می‌شینن و هر تیم یک <strong>تایمر شطرنجی</strong> اختصاصی داره!</li>
               <li>تو نوبتت کلمه رو توضیح بده؛ به محض اینکه هم‌تیمیت حدس زد <strong>«✅ حدس زد!»</strong> رو بزن تا تایمر تیمت قفل بشه و نوبت ساعتگرد بچرخه.</li>
-              <li>اگه کلمه سخت بود بعد از <strong>۱۰ ثانیه</strong> دکمه <strong>«⏭️ تعویض کلمه»</strong> باز می‌شه — هر تیمی وقتش تموم شه حذف می‌شه تا آخرین تیم قهرمان شه!</li>
+              <li>بعد از <strong>۱۰ ثانیه</strong> دکمه <strong>«⏭️ تعویض کلمه»</strong> باز می‌شه؛ خطا <strong>۱۵ ثانیه جریمه</strong> داره و هر <strong>۲ دور کامل</strong> استراحت و جمع‌بندی هست — آخرین تیم باقی‌مانده قهرمان می‌شه!</li>
             </ol>
           </section>
 
@@ -3087,6 +3250,18 @@
           </section>
         `
             : `
+          <section class="card ww-rules-card">
+            <div class="card-title" style="margin-bottom: 8px;">
+              <span>📖 قوانین در ۲۰ ثانیه</span>
+              <span class="hub-pill-live">🎯 هدزآپ</span>
+            </div>
+            <ol class="ww-rules-list">
+              <li>بازیکنِ نوبت، گوشی رو افقی می‌ذاره <strong>روی پیشونیش</strong> تا فقط بقیه کلمه رو ببینن و بدون گفتن خودِ کلمه راهنماییش کنن!</li>
+              <li>تکون دادن <strong>سر به پایین = درست ✅</strong> و <strong>سر به بالا = رد کردن ⏭️</strong> — بقیه هم می‌تونن با دکمه‌های روی گوشی خودشون کمکت کنن!</li>
+              <li>آخر هر نوبت اگه کلمه‌ای اشتباهی ثبت شده بود، می‌تونید راحت با یک لمس بین «درست» و «رد شده» اصلاحش کنید.</li>
+            </ol>
+          </section>
+
           <section class="card">
             <div class="card-title">
               <span>⚙️ تنظیمات ${escapeHtml(currentGame.nameFa)}</span>
@@ -3156,7 +3331,7 @@
         ${
           isHost
             ? `<button id="btn-start-game" class="btn btn-green" style="min-height: 58px; font-size: 1.15rem;">
-                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : isFishbowl ? '🐠 شروع بازی تنگ ماهی!' : isDowr ? '🔄 شروع بازی دُور!' : '🚀 شروع بازی!'}
+                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isPublicGoods ? '💰 شروع بازی صندوق حبابی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : isFishbowl ? '🐠 شروع بازی تنگ ماهی!' : isDowr ? '🔄 شروع بازی دُور!' : '🎯 شروع بازی هدزآپ!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
                 ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) برای شروع بازی...
@@ -3489,12 +3664,12 @@
         <div class="row" style="gap:4px;">
           ${
             isHost && inTeamMode
-              ? `<button class="mini-icon-btn" data-move-team="${p.id}" data-next-team="${p.team === 'blue' ? 'red' : 'blue'}" title="جابه‌جایی تیم">⇄</button>`
+              ? `<button class="mini-icon-btn" data-move-team="${escapeHtml(p.id)}" data-next-team="${p.team === 'blue' ? 'red' : 'blue'}" title="جابه‌جایی تیم">⇄</button>`
               : ''
           }
           ${
             isHost && !isMe
-              ? `<button class="mini-icon-btn" data-kick="${p.id}" title="حذف">✕</button>`
+              ? `<button class="mini-icon-btn" data-kick="${escapeHtml(p.id)}" title="حذف">✕</button>`
               : ''
           }
         </div>
@@ -3552,7 +3727,7 @@
 
         <div class="spotlight ${teamClass}">
           <div class="hero-badge" style="margin-bottom:6px;">${teamLabel}</div>
-          <h2>${isActiveMe ? 'نوبت خودته! 🎯' : `نوبت @${escapeHtml(g.activePlayerName)}`}</h2>
+          <h2>${isActiveMe ? 'نوبت خودته! 🎯' : `نوبت <span dir="ltr">@${escapeHtml(g.activePlayerName)}</span>`}</h2>
           <p style="margin: 6px 0 0; color: #cbd5e1; font-size: 0.94rem;">
             ${
               isActiveMe
@@ -3618,7 +3793,7 @@
         `
             : `
           <div class="card" style="text-align:center; font-weight:700; color:#fde047;">
-            ⏳ منتظریم @${escapeHtml(g.activePlayerName)} دکمه شروع رو بزنه...
+            ⏳ منتظریم <span dir="ltr">@${escapeHtml(g.activePlayerName)}</span> دکمه شروع رو بزنه...
           </div>
         `
         }
@@ -3694,7 +3869,7 @@
         <div class="forehead-screen">
           <div class="forehead-top">
             <span class="pill">${g.selectedCategory.emoji} ${escapeHtml(g.selectedCategory.name)}</span>
-            <span class="pill">@${escapeHtml(g.activePlayerName)}</span>
+            <span class="pill" dir="ltr">@${escapeHtml(g.activePlayerName)}</span>
           </div>
           <div class="forehead-center">
             <div class="forehead-title">
@@ -3722,7 +3897,7 @@
             ${g.selectedCategory.emoji} ${escapeHtml(g.selectedCategory.name)}
           </div>
           <div style="font-size: 1.25rem; font-weight: 800; margin-bottom: 12px;">
-            آماده باشین برای راهنمایی به @${escapeHtml(g.activePlayerName)}!
+            آماده باشین برای راهنمایی به <span dir="ltr">@${escapeHtml(g.activePlayerName)}</span>!
           </div>
           <div id="live-countdown" class="countdown-num">۳</div>
           <div class="forehead-sub" style="margin-top: 14px;">
@@ -3780,7 +3955,7 @@
         ${renderLateJoinOverlays()}
 
         <div class="row" style="justify-content: space-between;">
-          <span class="pill">🎤 نوبت @${escapeHtml(g.activePlayerName)}</span>
+          <span class="pill">🎤 نوبت <span dir="ltr">@${escapeHtml(g.activePlayerName)}</span></span>
           <span id="live-timer" class="pill timer-pill ${remSec <= 10 ? 'urgent' : ''}">⏱ ${toFarsiDigits(remSec)}</span>
         </div>
 
@@ -3800,7 +3975,7 @@
             : `
           <div class="spectator-word-card">
             <div style="font-size: 1.2rem; font-weight: 800;">
-              👀 به گوشی روی پیشونی @${escapeHtml(g.activePlayerName)} نگاه کن!
+              👀 به گوشی روی پیشونی <span dir="ltr">@${escapeHtml(g.activePlayerName)}</span> نگاه کن!
             </div>
             <div style="font-size: 0.88rem; color: #cbd5e1; margin-top: 8px;">
               تا الان ${toFarsiDigits(g.turnCorrectCount)} کلمه درست حدس زده!
@@ -3811,7 +3986,7 @@
 
         <section class="card" style="padding: 14px;">
           <div style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 10px; text-align: center; font-weight: 600;">
-            🎮 کنترل کمکی برای @${escapeHtml(g.activePlayerName)} (ثبت از راه دور)
+            🎮 کنترل کمکی برای <span dir="ltr">@${escapeHtml(g.activePlayerName)}</span> (ثبت از راه دور)
           </div>
           <div class="remote-controls-grid">
             <button id="btn-remote-correct" class="btn btn-green btn-remote">✅ درست!</button>
@@ -3889,7 +4064,7 @@
 
         <div class="spotlight">
           <div style="font-size: 2rem;">⏱️</div>
-          <h2>پایان نوبت @${escapeHtml(g.activePlayerName)}!</h2>
+          <h2>پایان نوبت <span dir="ltr">@${escapeHtml(g.activePlayerName)}</span>!</h2>
           <p style="margin: 6px 0 0; font-size: 1.15rem; font-weight: 800; color: #6ee7b7;">
             ${toFarsiDigits(correctCount)} درست &nbsp;•&nbsp; ${toFarsiDigits(passCount)} رد شده
           </p>
@@ -3988,8 +4163,21 @@
         (a, b) => (g.scores.players[b.id] || 0) - (g.scores.players[a.id] || 0)
       );
       if (sorted.length > 0) {
-        winnerTitle = `🏆 @${escapeHtml(sorted[0].username || sorted[0].name)} قهرمان شد!`;
-        winnerSub = `با ${toFarsiDigits(g.scores.players[sorted[0].id] || 0)} کلمه درست`;
+        const topScore = g.scores.players[sorted[0].id] || 0;
+        const coWinners = sorted.filter((p) => (g.scores.players[p.id] || 0) === topScore);
+        if (coWinners.length > 1 && topScore > 0) {
+          const namesHtml = coWinners
+            .map((p) => `<span dir="ltr">@${escapeHtml(p.username || p.name)}</span>`)
+            .join(' و ');
+          winnerTitle = `🤝 ${namesHtml} با هم قهرمان شدن!`;
+          winnerSub = `مساوی با ${toFarsiDigits(topScore)} کلمه درست`;
+        } else if (coWinners.length > 1 && topScore === 0) {
+          winnerTitle = '🤝 بازی مساوی شد!';
+          winnerSub = 'با ۰ کلمه درست';
+        } else {
+          winnerTitle = `🏆 <span dir="ltr">@${escapeHtml(sorted[0].username || sorted[0].name)}</span> قهرمان شد!`;
+          winnerSub = `با ${toFarsiDigits(topScore)} کلمه درست`;
+        }
       }
     }
 
@@ -4017,7 +4205,7 @@
           <section class="card" style="text-align:center;">
             <div style="font-size: 0.86rem; color: var(--text-muted);">⭐ بهترین نوبت بازی</div>
             <div style="font-size: 1.1rem; font-weight: 900; margin-top: 4px;">
-              @${escapeHtml(bestTurn.playerName)} — ${toFarsiDigits(bestTurn.correct)} کلمه در یک نوبت!
+              <span dir="ltr">@${escapeHtml(bestTurn.playerName)}</span> — ${toFarsiDigits(bestTurn.correct)} کلمه در یک نوبت!
             </div>
           </section>
         `

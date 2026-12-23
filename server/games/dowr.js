@@ -589,6 +589,7 @@ class DowrGame {
     const team = this._getTeamForPlayer(this.activePlayerId);
     if (team) team.wordsSkipped += 1;
 
+    this.undoSnapshot = null;
     this.currentWord = this._drawWord();
     this.wordElapsedBeforePauseMs = 0;
     this.wordResumedAt = now;
@@ -617,6 +618,7 @@ class DowrGame {
     }
 
     const now = Date.now();
+    this.undoSnapshot = null;
     this._freezeActiveClock(now);
     this.clearTimers();
 
@@ -772,6 +774,19 @@ class DowrGame {
     const targetPhase = this.pausedFromPhase || 'turn_active';
     this.pausedFromPhase = null;
     this.pauseReason = null;
+
+    if (!this._isSeatSurviving(this.activePlayerId)) {
+      const survivors = this._getSurvivingTeams();
+      if (survivors.length <= 1) {
+        this._enterGameOver(survivors[0] || null);
+        return { ok: true, gameOver: true };
+      }
+      this.activeSeatIndex = this._findNextSurvivingSeatIndex(this.activeSeatIndex);
+      this.activePlayerId = this.seatOrder[this.activeSeatIndex] || null;
+      this.wordElapsedBeforePauseMs = 0;
+      this._enterTurnTransition();
+      return { ok: true };
+    }
 
     if (targetPhase === 'turn_transition') {
       this._enterTurnTransition();

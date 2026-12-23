@@ -155,19 +155,23 @@ class HeadsUpGame {
     let winnerSummary = { mode };
     const winnerPlayerIds = new Set();
 
+    const allowWin = players.length >= 2;
     if (mode === 'teams') {
       const blue = this.scores.teams.blue || 0;
       const red = this.scores.teams.red || 0;
       const winningTeam = blue > red ? 'blue' : red > blue ? 'red' : 'tie';
       winnerSummary = { mode, winningTeam, scores: { blue, red } };
-      if (winningTeam !== 'tie') {
+      if (allowWin && winningTeam !== 'tie') {
         for (const p of players) {
           if (p.team === winningTeam) winnerPlayerIds.add(p.id);
         }
       }
     } else {
       const topScore = Math.max(0, ...players.map((p) => this.scores.players[p.id] || 0));
-      const winners = players.filter((p) => (this.scores.players[p.id] || 0) === topScore && topScore > 0);
+      const winners =
+        allowWin && topScore > 0
+          ? players.filter((p) => (this.scores.players[p.id] || 0) === topScore)
+          : [];
       for (const w of winners) winnerPlayerIds.add(w.id);
       winnerSummary = {
         mode,
@@ -294,17 +298,26 @@ class HeadsUpGame {
 
   handleWordAction(playerId, action) {
     if (this.phase !== 'turn_active') return;
-    if (!this.room.players.has(playerId)) return;
+    const actor = this.room.players.get(playerId);
+    if (!actor || actor.waitingForNextRound) return;
     if (action !== 'correct' && action !== 'pass') return;
+
+    const activePlayerId = this.getCurrentPlayerId();
+    const activePlayer = this.room.players.get(activePlayerId);
+    const isActive = playerId === activePlayerId;
+    const isHost = playerId === this.room.hostId;
+    const mode = this.room.settings.mode || 'teams';
+    if (!isActive && !isHost) {
+      if (mode === 'teams' && activePlayer && activePlayer.team && actor.team !== activePlayer.team) {
+        return; // Opposing team cannot trigger remote pass/correct
+      }
+    }
 
     const now = Date.now();
     if (now - this.lastActionAt < 650) return; // Server-side debounce against simultaneous taps/sensor
     this.lastActionAt = now;
 
     if (!this.currentWord) return;
-
-    const activePlayerId = this.getCurrentPlayerId();
-    const activePlayer = this.room.players.get(activePlayerId);
 
     this.turnHistory.push({
       word: this.currentWord.word,
@@ -410,6 +423,27 @@ class HeadsUpGame {
     }
 
     this.broadcast();
+  }
+
+  onPlayerRemoved(removedId) {
+    if (this.phase === 'lobby' || this.phase === 'game_over') return;
+
+    const currentActiveId = this.getCurrentPlayerId();
+    const wasActive = removedId === currentActiveId;
+
+    // Remove all remaining/upcoming occurrences of removedId from turnQueue
+    const past = this.turnQueue.slice(0, this.turnIndex);
+    const currentAndFuture = this.turnQueue
+      .slice(this.turnIndex)
+      .filter((id) => id !== removedId);
+    this.turnQueue = [...past, ...currentAndFuture];
+
+    if (wasActive) {
+      this.clearTimers();
+      this._prepareTurn();
+    } else {
+      this.broadcast();
+    }
   }
 
   returnToLobby(playerId) {

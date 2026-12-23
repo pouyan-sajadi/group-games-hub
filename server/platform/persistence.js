@@ -7,9 +7,36 @@
  * configured so local development and free deployments work immediately.
  */
 
+const crypto = require('crypto');
+
 // Lightweight in-memory fallback used ONLY when Supabase is not configured locally
 const localMembers = new Map(); // username -> member row
 const localSessions = []; // recent session records
+const localDeleted = new Set(); // usernames explicitly deleted in local mode
+const EPHEMERAL_TOKEN_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getTokenSecret() {
+  return (
+    String(process.env.MEMBER_TOKEN_SECRET || process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim() ||
+    EPHEMERAL_TOKEN_SECRET
+  );
+}
+
+function issueMemberToken(rawUsername) {
+  const clean = normalizeUsername(rawUsername);
+  return crypto.createHmac('sha256', getTokenSecret()).update(clean).digest('hex');
+}
+
+function verifyMemberToken(rawUsername, token) {
+  if (typeof token !== 'string' || !token) return false;
+  const clean = cleanUsernameInput(rawUsername);
+  if (clean.length < 2) return false;
+  const expected = issueMemberToken(clean);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(token.trim(), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 function getConfig() {
   const url = String(process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
@@ -139,8 +166,21 @@ async function signInMember(rawUsername) {
   }
 
   if (!isConfigured()) {
+    if (localDeleted.has(username) && !localMembers.has(username)) {
+      return {
+        ok: false,
+        status: 404,
+        error: 'این نام کاربری پیدا نشد! از بخش «ساخت نام کاربری جدید» بسازش.',
+      };
+    }
     const row = ensureLocalMember(username);
-    return { ok: true, status: 200, configured: false, member: enrichMemberRow(row) };
+    return {
+      ok: true,
+      status: 200,
+      configured: false,
+      member: enrichMemberRow(row),
+      token: issueMemberToken(username),
+    };
   }
 
   try {
@@ -165,7 +205,13 @@ async function signInMember(rawUsername) {
       }
     );
     const updated = Array.isArray(updatedRes.data) ? updatedRes.data[0] : existing;
-    return { ok: true, status: 200, configured: true, member: enrichMemberRow(updated || existing) };
+    return {
+      ok: true,
+      status: 200,
+      configured: true,
+      member: enrichMemberRow(updated || existing),
+      token: issueMemberToken(username),
+    };
   } catch (err) {
     console.warn('[persistence] signInMember error:', err.message);
     return {
@@ -190,8 +236,15 @@ async function registerMember(rawUsername) {
   }
 
   if (!isConfigured()) {
+    localDeleted.delete(username);
     const row = ensureLocalMember(username);
-    return { ok: true, status: 201, configured: false, member: enrichMemberRow(row) };
+    return {
+      ok: true,
+      status: 201,
+      configured: false,
+      member: enrichMemberRow(row),
+      token: issueMemberToken(username),
+    };
   }
 
   try {
@@ -218,7 +271,13 @@ async function registerMember(rawUsername) {
       ],
     });
     const created = Array.isArray(createdRes.data) ? createdRes.data[0] : createdRes.data;
-    return { ok: true, status: 201, configured: true, member: enrichMemberRow(created) };
+    return {
+      ok: true,
+      status: 201,
+      configured: true,
+      member: enrichMemberRow(created),
+      token: issueMemberToken(username),
+    };
   } catch (err) {
     if (err.httpStatus === 409 || String(err.body || '').includes('23505')) {
       return {
@@ -243,24 +302,25 @@ async function touchMember({ username, displayName }) {
   const cleanUsername = normalizeUsername(username || displayName);
 
   if (!isConfigured()) {
+    if (localDeleted.has(cleanUsername) && !localMembers.has(cleanUsername)) {
+      return { ok: true, skipped: true };
+    }
     const row = ensureLocalMember(cleanUsername);
     return { ok: true, skipped: true, member: enrichMemberRow(row) };
   }
 
   try {
-    const res = await supabaseRequest('members?on_conflict=username', {
-      method: 'POST',
-      prefer: 'resolution=merge-duplicates,return=representation',
-      body: [
-        {
-          username: cleanUsername,
-          display_name: cleanUsername,
-          last_seen_at: new Date().toISOString(),
-        },
-      ],
-    });
+    // PATCH only existing members so room joins never resurrect a deleted profile
+    const res = await supabaseRequest(
+      `members?username=eq.${encodeURIComponent(cleanUsername)}`,
+      {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        body: { last_seen_at: new Date().toISOString() },
+      }
+    );
     const row = Array.isArray(res.data) ? res.data[0] : res.data;
-    return { ok: true, member: enrichMemberRow(row) };
+    return { ok: true, member: row ? enrichMemberRow(row) : null };
   } catch (err) {
     console.warn('[persistence] touchMember skipped:', err.message);
     return { ok: false, error: err.message };
@@ -309,6 +369,9 @@ async function recordGameSession(session) {
   }
 
   if (!isConfigured()) {
+    const survivingParticipants = Array.from(memberMap.values()).filter(
+      (p) => !localDeleted.has(p.username)
+    );
     const sessionRecord = {
       id: `local_sess_${Date.now()}_${Math.random().toString(16).slice(2, 6)}`,
       room_code: String(session.roomCode || '').slice(0, 12),
@@ -321,12 +384,12 @@ async function recordGameSession(session) {
         session.winnerSummary && typeof session.winnerSummary === 'object'
           ? session.winnerSummary
           : {},
-      participants: Array.from(memberMap.values()),
+      participants: survivingParticipants,
     };
     localSessions.unshift(sessionRecord);
     if (localSessions.length > 200) localSessions.length = 200;
 
-    for (const p of memberMap.values()) {
+    for (const p of survivingParticipants) {
       const m = ensureLocalMember(p.username);
       m.total_games_played += 1;
       m.total_wins += p.won ? 1 : 0;
@@ -334,24 +397,23 @@ async function recordGameSession(session) {
       m.last_seen_at = endedAt;
     }
 
-    return { ok: true, skipped: true, sessionId: sessionRecord.id, participantsSaved: memberMap.size };
+    return {
+      ok: true,
+      skipped: true,
+      sessionId: sessionRecord.id,
+      participantsSaved: survivingParticipants.length,
+    };
   }
 
   try {
-    // 1. Upsert all participating members first so we have their UUIDs
-    const memberRowsToUpsert = Array.from(memberMap.values()).map((m) => ({
-      username: m.username,
-      display_name: m.username,
-      last_seen_at: endedAt,
-    }));
-
+    // 1. Fetch ONLY existing members by username (never upsert/resurrect deleted profiles!)
+    const usernames = Array.from(memberMap.keys());
     const memberIdsByUsername = new Map();
-    if (memberRowsToUpsert.length > 0) {
-      const membersRes = await supabaseRequest('members?on_conflict=username', {
-        method: 'POST',
-        prefer: 'resolution=merge-duplicates,return=representation',
-        body: memberRowsToUpsert,
-      });
+    if (usernames.length > 0) {
+      const inList = usernames.map((u) => `"${String(u).replace(/["\\]/g, '')}"`).join(',');
+      const membersRes = await supabaseRequest(
+        `members?username=in.(${encodeURIComponent(inList)})&select=id,username`
+      );
       for (const row of membersRes.data || []) {
         if (row && row.username && row.id) {
           memberIdsByUsername.set(row.username, row.id);
@@ -425,7 +487,10 @@ async function getMemberProfile(rawUsername) {
   }
 
   if (!isConfigured()) {
-    const memberRow = localMembers.get(username) || ensureLocalMember(username);
+    const memberRow = localMembers.get(username);
+    if (!memberRow) {
+      return { ok: false, status: 404, error: 'پروفایل پیدا نشد.' };
+    }
     const byGame = new Map();
     const recentSessions = [];
 
@@ -541,12 +606,52 @@ async function getMemberProfile(rawUsername) {
   }
 }
 
+/**
+ * Permanently delete a member profile by username (ON DELETE CASCADE removes session_participants)
+ * and immediately frees up the username for other players.
+ */
+async function deleteMember(rawUsername) {
+  const username = cleanUsernameInput(rawUsername);
+  if (username.length < 2) {
+    return { ok: false, status: 400, error: 'نام کاربری نامعتبر است.' };
+  }
+
+  if (!isConfigured()) {
+    localMembers.delete(username);
+    localDeleted.add(username);
+    for (const sess of localSessions) {
+      if (Array.isArray(sess.participants)) {
+        sess.participants = sess.participants.filter((p) => p.username !== username);
+      }
+    }
+    return { ok: true, status: 200, deleted: true, username, configured: false };
+  }
+
+  try {
+    await supabaseRequest(`members?username=eq.${encodeURIComponent(username)}`, {
+      method: 'DELETE',
+      prefer: 'return=representation',
+    });
+    return { ok: true, status: 200, deleted: true, username, configured: true };
+  } catch (err) {
+    console.warn('[persistence] deleteMember error:', err.message);
+    return {
+      ok: false,
+      status: 502,
+      error: 'خطا در حذف پروفایل. لطفاً چند لحظه بعد دوباره امتحان کن.',
+    };
+  }
+}
+
 module.exports = {
   isConfigured,
   cleanUsernameInput,
   normalizeUsername,
+  issueMemberToken,
+  verifyMemberToken,
   signInMember,
   registerMember,
+  deleteMember,
   touchMember,
   recordGameSession,
   getMemberProfile,

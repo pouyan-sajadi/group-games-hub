@@ -871,7 +871,7 @@
 
             <div class="row">
               <button id="btn-dw-foul" type="button" class="btn btn-danger dw-btn-foul grow">
-                ⚠️ خطا! (کلمه جدید −۵ ثانیه)
+                ⚠️ خطا! (کلمه جدید −۱۵ ثانیه)
               </button>
               ${
                 isHost
@@ -908,7 +908,7 @@
                 ⏸️ توقف بازی (میزبان)
               </button>
               <button id="btn-dw-foul" type="button" class="btn btn-danger grow">
-                ⚠️ اعلام خطا (−۵ ثانیه)
+                ⚠️ اعلام خطا (−۱۵ ثانیه)
               </button>
             </div>
           `

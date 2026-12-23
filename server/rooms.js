@@ -65,6 +65,9 @@ class Room {
       fbWordsPerPlayer: 3, // 2 | 3 | 4 | 5
       fbTurnDuration: 60, // 45 | 60 | 90
       fbAllowPass: true, // boolean
+      // Dowr (دُور) settings
+      dwTeamSeconds: 150, // 120 | 150 | 180
+      dwCategory: 'mix', // 'mix' | categoryId from data/farsi-words.js
     };
 
     this.players.set(hostPlayer.id, hostPlayer);
@@ -263,6 +266,9 @@ class Room {
       this.game.clearTimers();
     }
     this.settings.gameType = gameType;
+    if (gameType === 'dowr') {
+      this._ensureDowrTeamsAssigned();
+    }
     this.game = this._initGame(gameType);
     this.touch();
     this.broadcastState();
@@ -351,6 +357,7 @@ class Room {
     const blueCount = all.filter((p) => p.team === 'blue').length;
     const redCount = all.filter((p) => p.team === 'red').length;
     const team = blueCount <= redCount ? 'blue' : 'red';
+    const dwTeam = this._pickAutoDowrTeam(all);
 
     const isMidGame = Boolean(
       this.game && this.game.phase !== 'lobby' && this.game.phase !== 'game_over'
@@ -363,6 +370,7 @@ class Room {
       username: cleanUsername,
       name: cleanUsername,
       team,
+      dwTeam,
       connected: true,
       joinedAt: Date.now(),
       joinedGameAt: isMidGame ? null : Date.now(),
@@ -518,6 +526,86 @@ class Room {
     this.broadcastState();
   }
 
+  _pickAutoDowrTeam(existingPlayers) {
+    const counts = new Array(8).fill(0);
+    for (const p of existingPlayers || []) {
+      if (Number.isInteger(p.dwTeam) && p.dwTeam >= 0 && p.dwTeam <= 7) {
+        counts[p.dwTeam] += 1;
+      }
+    }
+    for (let t = 0; t < 8; t++) {
+      if (counts[t] < 2) return t;
+    }
+    return 0;
+  }
+
+  _ensureDowrTeamsAssigned() {
+    const players = this.getActivePlayers();
+    const counts = new Array(8).fill(0);
+    for (const p of players) {
+      if (Number.isInteger(p.dwTeam) && p.dwTeam >= 0 && p.dwTeam <= 7) {
+        counts[p.dwTeam] += 1;
+      }
+    }
+    for (const p of players) {
+      if (!Number.isInteger(p.dwTeam) || p.dwTeam < 0 || p.dwTeam > 7) {
+        let chosen = 0;
+        for (let t = 0; t < 8; t++) {
+          if (counts[t] < 2) {
+            chosen = t;
+            break;
+          }
+        }
+        p.dwTeam = chosen;
+        counts[chosen] += 1;
+      }
+    }
+  }
+
+  setDowrTeam(requesterId, targetId, teamIndex) {
+    if (this.game && this.game.phase !== 'lobby') return;
+    const idx = Number(teamIndex);
+    if (!Number.isInteger(idx) || idx < 0 || idx > 7) return;
+    if (requesterId !== targetId && requesterId !== this.hostId) return;
+    const p = this.players.get(targetId);
+    if (!p) return;
+    p.dwTeam = idx;
+    this.touch();
+    this.broadcastState();
+  }
+
+  dwRandomizeTeams(requesterId) {
+    if (this.game && this.game.phase !== 'lobby') return;
+    if (requesterId && requesterId !== this.hostId) return;
+    const list = this.getActivePlayers();
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = crypto.randomInt(i + 1);
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    if (list.length === 1) {
+      list[0].dwTeam = 0;
+    } else if (list.length === 2) {
+      list[0].dwTeam = 0;
+      list[1].dwTeam = 1;
+    } else if (list.length === 3) {
+      list[0].dwTeam = 0;
+      list[1].dwTeam = 0;
+      list[2].dwTeam = 1;
+    } else {
+      const pairCount = Math.min(8, Math.floor(list.length / 2));
+      for (let i = 0; i < list.length; i++) {
+        if (i < pairCount * 2) {
+          list[i].dwTeam = Math.floor(i / 2);
+        } else {
+          // Odd extra player joins Team 1 (index 0) cleanly so nobody sits out!
+          list[i].dwTeam = 0;
+        }
+      }
+    }
+    this.touch();
+    this.broadcastState();
+  }
+
   updateSettings(requesterId, patch) {
     if (requesterId !== this.hostId) return;
     if (this.game.phase !== 'lobby') return;
@@ -614,6 +702,14 @@ class Room {
     if (typeof patch.fbAllowPass === 'boolean') {
       this.settings.fbAllowPass = patch.fbAllowPass;
     }
+    // Dowr (دُور) settings
+    if (typeof patch.dwTeamSeconds === 'number' || typeof patch.dwTeamSeconds === 'string') {
+      const s = Number(patch.dwTeamSeconds);
+      if ([120, 150, 180].includes(s)) this.settings.dwTeamSeconds = s;
+    }
+    if (typeof patch.dwCategory === 'string' && patch.dwCategory.length <= 32) {
+      this.settings.dwCategory = patch.dwCategory;
+    }
 
     this.touch();
     this.broadcastState();
@@ -625,6 +721,7 @@ class Room {
       username: p.username,
       name: p.username,
       team: p.team,
+      dwTeam: Number.isInteger(p.dwTeam) ? p.dwTeam : null,
       connected: p.connected,
       isHost: p.id === this.hostId,
       waitingForNextRound: Boolean(p.waitingForNextRound),
@@ -691,6 +788,7 @@ function createRoom(rawUsername, playerId, wsClient, gameType = 'headsup') {
     username: cleanUsername,
     name: cleanUsername,
     team: 'blue',
+    dwTeam: 0,
     connected: true,
     joinedAt: Date.now(),
     joinedGameAt: Date.now(),

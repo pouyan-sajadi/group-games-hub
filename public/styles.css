@@ -6312,3 +6312,613 @@ html.fh-portrait .forehead-screen {
   font-weight: 800;
   line-height: 1.55;
 }
+
+
+/* ============================================================
+   Game #8: Dowr (🔄 دُور) — Opposite-Circle Chess-Clock Styles
+   ============================================================ */
+.dw-rules-card,
+.dw-lobby-card {
+  border-color: rgba(167, 139, 250, 0.34);
+}
+
+.dw-lobby-teams-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dw-lobby-team-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1.5px solid color-mix(in srgb, var(--dw-tc, #7c3aed) 45%, transparent);
+  border-radius: 16px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dw-lobby-team-card.mine {
+  background: color-mix(in srgb, var(--dw-tc, #7c3aed) 18%, rgba(15, 23, 42, 0.85));
+  border-color: var(--dw-tc, #a78bfa);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dw-tc, #7c3aed) 28%, transparent);
+}
+
+.dw-ltc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 900;
+  font-size: 0.9rem;
+  color: #fff;
+}
+
+.dw-ltc-count {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.dw-ltc-members {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 44px;
+}
+
+.dw-ltc-member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 5px 7px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.dw-ltc-member.offline {
+  opacity: 0.55;
+}
+
+.dw-ltc-member-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dw-ltc-empty {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  text-align: center;
+  padding: 10px 4px;
+}
+
+.dw-move-select {
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.dw-join-team-btn {
+  width: 100%;
+  border: 1px dashed rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+  border-radius: 10px;
+  padding: 6px 8px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  margin-top: auto;
+}
+
+.dw-join-team-btn:active {
+  transform: scale(0.97);
+}
+
+.dw-in-team-pill {
+  text-align: center;
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: #6ee7b7;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: rgba(16, 185, 129, 0.16);
+  margin-top: auto;
+}
+
+/* Circle Setup SVG */
+.dw-hero {
+  background: linear-gradient(145deg, rgba(124, 58, 237, 0.24), rgba(15, 23, 42, 0.94));
+  border-color: rgba(167, 139, 250, 0.45);
+}
+
+.dw-hero-sub {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+  line-height: 1.55;
+  color: #cbd5e1;
+}
+
+.dw-circle-card {
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.dw-circle-svg-wrap {
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto;
+}
+
+.dw-circle-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  overflow: visible;
+}
+
+.dw-circle-meta-row {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dw-teams-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dw-legend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+}
+
+.dw-legend-team {
+  font-weight: 900;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+.dw-legend-members {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  text-align: left;
+}
+
+/* Compact Teams Clock Strip */
+.dw-teams-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.dw-team-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  border: 1.5px solid color-mix(in srgb, var(--dw-team-color, #64748b) 45%, transparent);
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #e2e8f0;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.dw-team-pill.active {
+  background: color-mix(in srgb, var(--dw-team-color, #7c3aed) 28%, rgba(15, 23, 42, 0.92));
+  border-color: var(--dw-team-color, #a78bfa);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--dw-team-color, #7c3aed) 45%, transparent);
+  transform: scale(1.04);
+  color: #fff;
+}
+
+.dw-team-pill.low {
+  border-color: #fb7185;
+  color: #fecdd3;
+}
+
+.dw-team-pill.eliminated {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+
+.dw-tp-time {
+  font-variant-numeric: tabular-nums;
+  color: #fde047;
+  font-weight: 900;
+}
+
+/* Handoff Beat (turn_transition) */
+.dw-handoff-card {
+  border-width: 2px;
+}
+
+.dw-handoff-card.is-me {
+  background: radial-gradient(circle at top, rgba(16, 185, 129, 0.25), rgba(15, 23, 42, 0.96));
+  box-shadow: 0 0 28px rgba(16, 185, 129, 0.26);
+}
+
+.dw-handoff-timer {
+  margin-top: 12px;
+  font-size: 2rem;
+  font-weight: 900;
+  color: #fde047;
+  font-variant-numeric: tabular-nums;
+}
+
+.dw-handoff-track {
+  margin-top: 10px;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  overflow: hidden;
+}
+
+.dw-handoff-bar {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.1s linear;
+}
+
+/* Live Chess Clock & Active Word Stage */
+.dw-clock-card {
+  background: var(--card);
+  border: 2px solid rgba(167, 139, 250, 0.45);
+  border-radius: 22px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.dw-clock-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dw-big-clock {
+  font-size: clamp(2.5rem, 11vw, 3.4rem);
+  font-weight: 900;
+  line-height: 1.05;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 1px;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.dw-big-clock.urgent {
+  color: #fb7185;
+  animation: dwUrgentPulse 0.65s ease-in-out infinite alternate;
+}
+
+@keyframes dwUrgentPulse {
+  from {
+    transform: scale(1);
+    text-shadow: 0 0 12px rgba(244, 63, 94, 0.45);
+  }
+  to {
+    transform: scale(1.05);
+    text-shadow: 0 0 24px rgba(244, 63, 94, 0.85);
+  }
+}
+
+.dw-clock-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.88);
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dw-clock-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.12s linear;
+}
+
+.dw-clock-fill.urgent {
+  background: linear-gradient(90deg, #f43f5e, #fb923c) !important;
+}
+
+.dw-word-stage {
+  border-radius: 24px;
+  padding: 20px 16px 26px;
+  text-align: center;
+  border: 2px solid rgba(167, 139, 250, 0.55);
+  background: radial-gradient(circle at top, rgba(124, 58, 237, 0.24), rgba(15, 23, 42, 0.96));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.dw-word-cat-pill {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #c4b5fd;
+  background: rgba(124, 58, 237, 0.22);
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.dw-current-word {
+  font-size: clamp(2rem, 9vw, 2.85rem);
+  font-weight: 900;
+  line-height: 1.3;
+  color: #ffffff;
+  word-break: break-word;
+  text-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+}
+
+.dw-action-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dw-btn-guessed {
+  min-height: 70px;
+  font-size: 1.18rem;
+  font-weight: 900;
+}
+
+/* 10-Second Visual Progress Skip Button */
+.dw-btn-skip {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  min-height: 56px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid rgba(148, 163, 184, 0.32);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  font-size: 1rem;
+  font-weight: 900;
+  cursor: not-allowed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.12s ease;
+}
+
+.dw-skip-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.36), rgba(234, 88, 12, 0.52));
+  transition: width 0.12s linear;
+  pointer-events: none;
+}
+
+.dw-skip-label {
+  position: relative;
+  z-index: 1;
+}
+
+.dw-btn-skip.unlocked {
+  cursor: pointer;
+  background: linear-gradient(135deg, #f59e0b, #ea580c);
+  border-color: #fde68a;
+  color: #fff;
+  box-shadow: 0 8px 24px rgba(245, 158, 11, 0.4);
+}
+
+.dw-btn-skip.unlocked .dw-skip-fill {
+  opacity: 0;
+}
+
+.dw-btn-skip.unlocked:active {
+  transform: scale(0.97);
+}
+
+.dw-btn-foul {
+  min-height: 48px;
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.dw-watch-card.teammate {
+  background: radial-gradient(circle at top, rgba(16, 185, 129, 0.22), rgba(15, 23, 42, 0.95));
+}
+
+/* Undo Misclick Toast */
+.dw-undo-banner {
+  margin-top: 2px;
+}
+
+.dw-btn-undo {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(217, 119, 6, 0.28));
+  border: 1.5px solid rgba(251, 191, 36, 0.65);
+  color: #fef08a;
+  min-height: 48px;
+  font-size: 0.94rem;
+  font-weight: 900;
+}
+
+/* Paused & Checkpoints */
+.dw-paused-card {
+  background: linear-gradient(145deg, rgba(245, 158, 11, 0.22), rgba(15, 23, 42, 0.95));
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.dw-paused-info-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.dw-elim-spotlight {
+  background: linear-gradient(145deg, rgba(244, 63, 94, 0.34), rgba(15, 23, 42, 0.95));
+  border-color: rgba(251, 113, 133, 0.65);
+}
+
+.dw-checkpoint-spotlight {
+  background: linear-gradient(145deg, rgba(59, 130, 246, 0.24), rgba(124, 58, 237, 0.22), rgba(15, 23, 42, 0.95));
+  border-color: rgba(147, 197, 253, 0.55);
+}
+
+.dw-rank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dw-rank-card {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1.5px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dw-rank-card.leader {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.16), rgba(15, 23, 42, 0.85));
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35);
+}
+
+.dw-rank-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dw-rank-medal {
+  margin-left: 4px;
+}
+
+.dw-rank-members {
+  font-size: 0.78rem;
+  color: #cbd5e1;
+  font-weight: 600;
+}
+
+.dw-rank-clock {
+  font-size: 1.08rem;
+  font-weight: 900;
+  color: #fde047;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dw-rank-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.dw-rank-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.dw-rank-sub {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.dw-elim-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dw-elim-heading {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: #fda4af;
+}
+
+.dw-elim-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(244, 63, 94, 0.1);
+  color: #cbd5e1;
+  font-size: 0.82rem;
+  font-weight: 700;
+  opacity: 0.8;
+}
+
+.dw-upnext-card {
+  text-align: center;
+  border-color: rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.dw-winner-podium {
+  border-width: 2px;
+  background: radial-gradient(circle at top, rgba(245, 158, 11, 0.28), rgba(124, 58, 237, 0.2), rgba(15, 23, 42, 0.96));
+}
+
+.dw-winner-members {
+  margin-top: 8px;
+  font-size: 1.05rem;
+  font-weight: 900;
+  color: #fef08a;
+}
+
+.dw-winner-stats {
+  margin-top: 6px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}

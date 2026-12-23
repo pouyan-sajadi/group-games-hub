@@ -632,6 +632,9 @@
         if (window.FishbowlUI && typeof window.FishbowlUI.onStateUpdate === 'function') {
           window.FishbowlUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
         }
+        if (window.DowrUI && typeof window.DowrUI.onStateUpdate === 'function') {
+          window.DowrUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
+        }
 
         if (msg.lastAction && isActiveMe) {
           if (msg.lastAction.by !== state.you) {
@@ -761,6 +764,9 @@
     }
     if (window.FishbowlUI && typeof window.FishbowlUI.cleanup === 'function') {
       window.FishbowlUI.cleanup();
+    }
+    if (window.DowrUI && typeof window.DowrUI.cleanup === 'function') {
+      window.DowrUI.cleanup();
     }
     clearTimeout(state.syncWatchdogTimer);
     state.syncWatchdogTimer = null;
@@ -1242,6 +1248,15 @@
         descriptionFa: 'همه کلمه‌های خودشون رو می‌ریزن تو تنگ ماهی! همون کلمه‌ها در ۳ دور خنده‌دار: توضیح آزاد، فقط ۱ کلمه، و پانتومیم!',
       };
     }
+    if (gameType === 'dowr') {
+      return {
+        id: 'dowr',
+        nameFa: 'دُور',
+        nameEn: 'Dowr',
+        emoji: '🔄',
+        descriptionFa: 'تیم‌های دو نفره روبه‌روی هم تو دایره! کلمه رو توضیح بده، تایمر تیمت رو متوقف کن و نوبت رو بچرخون؛ تیمی که وقتش تموم شه حذف می‌شه!',
+      };
+    }
     return {
       id: gameType || 'headsup',
       nameFa: 'هدزآپ فارسی',
@@ -1627,6 +1642,14 @@
               maxPlayers: 16,
               descriptionFa: 'همه کلمه‌های خودشون رو می‌ریزن تو تنگ ماهی! همون کلمه‌ها در ۳ دور خنده‌دار: توضیح آزاد، فقط ۱ کلمه، و پانتومیم!',
             },
+            {
+              id: 'dowr',
+              nameFa: 'دُور',
+              emoji: '🔄',
+              minPlayers: 2,
+              maxPlayers: 16,
+              descriptionFa: 'تیم‌های دو نفره روبه‌روی هم تو دایره! کلمه رو توضیح بده، تایمر تیمت رو متوقف کن و نوبت رو بچرخون؛ تیمی که وقتش تموم شه حذف می‌شه!',
+            },
           ];
 
     if (!liveGames.some((g) => g.id === state.selectedHomeGame)) {
@@ -1677,6 +1700,8 @@
                     ? 'نقش‌مخفی خوب و بد، ماموریت و شکار مرلین!'
                     : g.id === 'fishbowl'
                     ? 'توضیح آزاد، ۱ کلمه و پانتومیم با کلمه‌های خودتون!'
+                    : g.id === 'dowr'
+                    ? 'تیم‌های ۲ نفره روبه‌روی هم با تایمر شطرنجی!'
                     : 'حدس کلمه فارسی روی پیشونی';
                 return `
                   <button
@@ -2169,6 +2194,13 @@
     ) {
       return window.FishbowlUI.render($app, getStopClockCtx());
     }
+    if (
+      state.room.settings.gameType === 'dowr' &&
+      window.DowrUI &&
+      typeof window.DowrUI.render === 'function'
+    ) {
+      return window.DowrUI.render($app, getStopClockCtx());
+    }
     if (phase === 'turn_ready') return renderTurnReady();
     if (phase === 'turn_countdown') return renderTurnCountdown();
     if (phase === 'turn_active') return renderTurnActive();
@@ -2231,9 +2263,44 @@
     const isFakinIt = settings.gameType === 'fakin-it';
     const isAvalon = settings.gameType === 'avalon';
     const isFishbowl = settings.gameType === 'fishbowl';
+    const isDowr = settings.gameType === 'dowr';
     const isTeamGame =
-      !isStopClock && !isPublicGoods && !isWerewords && !isFakinIt && !isAvalon;
+      !isStopClock && !isPublicGoods && !isWerewords && !isFakinIt && !isAvalon && !isDowr;
     const showTeamsPicker = isFishbowl || (isTeamGame && settings.mode === 'teams');
+    // Dowr (دُور) settings & 8-team palette
+    const DOWR_TEAM_META = [
+      { id: 0, nameFa: 'تیم ۱', emoji: '🔵', color: '#3b82f6' },
+      { id: 1, nameFa: 'تیم ۲', emoji: '🔴', color: '#f43f5e' },
+      { id: 2, nameFa: 'تیم ۳', emoji: '🟢', color: '#10b981' },
+      { id: 3, nameFa: 'تیم ۴', emoji: '🟡', color: '#eab308' },
+      { id: 4, nameFa: 'تیم ۵', emoji: '🟣', color: '#a855f7' },
+      { id: 5, nameFa: 'تیم ۶', emoji: '🟠', color: '#f97316' },
+      { id: 6, nameFa: 'تیم ۷', emoji: '🩵', color: '#06b6d4' },
+      { id: 7, nameFa: 'تیم ۸', emoji: '🩷', color: '#ec4899' },
+    ];
+    const dwTeamSeconds = [120, 150, 180].includes(Number(settings.dwTeamSeconds))
+      ? Number(settings.dwTeamSeconds)
+      : 150;
+    const dwCategory = typeof settings.dwCategory === 'string' && settings.dwCategory ? settings.dwCategory : 'mix';
+    const dwBuckets = Array.from({ length: 8 }, () => []);
+    if (isDowr) {
+      players.forEach((p, idx) => {
+        const tid = Number.isInteger(p.dwTeam) && p.dwTeam >= 0 && p.dwTeam <= 7
+          ? p.dwTeam
+          : Math.min(7, Math.floor(idx / 2));
+        dwBuckets[tid].push(p);
+      });
+    }
+    const dwHighestUsed = dwBuckets.reduce((acc, b, i) => (b.length > 0 ? i : acc), 1);
+    const dwVisibleTeamsCount = Math.max(
+      2,
+      Math.min(8, Math.max(dwHighestUsed + 1, Math.ceil(players.length / 2) + (players.length >= 4 ? 1 : 0)))
+    );
+    const dwPopulatedTeamCount = dwBuckets.filter((b) => b.length > 0).length;
+    const dwCategoryOptions =
+      state.categories.length > 0
+        ? state.categories.map((c) => ({ id: c.id, name: `${c.emoji} ${c.name} (${toFarsiDigits(c.count)})` }))
+        : [{ id: 'mix', name: '🎲 مخلوط همه‌چیز (شانسی!)' }];
     // Fishbowl (تنگ ماهی) settings
     const fbWordsPerPlayer = [2, 3, 4, 5].includes(Number(settings.fbWordsPerPlayer))
       ? Number(settings.fbWordsPerPlayer)
@@ -2407,14 +2474,84 @@
           <div class="card-title">
             <span>👥 بازیکنان (${toFarsiDigits(players.length)} نفر)</span>
             ${
-              showTeamsPicker && isHost
+              isDowr && isHost
+                ? '<button id="btn-dw-randomize" class="btn btn-secondary btn-sm">🎲 چینش تصادفی زوج‌ها</button>'
+                : showTeamsPicker && isHost
                 ? '<button id="btn-balance" class="btn btn-secondary btn-sm">🎲 تقسیم تصادفی</button>'
                 : ''
             }
           </div>
 
           ${
-            showTeamsPicker
+            isDowr
+              ? `
+            <div class="dw-lobby-teams-grid">
+              ${DOWR_TEAM_META.slice(0, dwVisibleTeamsCount)
+                .map((tm) => {
+                  const members = dwBuckets[tm.id] || [];
+                  const amInThisTeam = Boolean(me && me.dwTeam === tm.id);
+                  return `
+                    <div class="dw-lobby-team-card ${amInThisTeam ? 'mine' : ''}" style="--dw-tc:${tm.color};">
+                      <div class="dw-ltc-head">
+                        <span>${tm.emoji} ${tm.nameFa}</span>
+                        <span class="dw-ltc-count">${toFarsiDigits(members.length)} نفر</span>
+                      </div>
+                      <div class="dw-ltc-members">
+                        ${
+                          members.length > 0
+                            ? members
+                                .map((p) => {
+                                  const isMe = p.id === state.you;
+                                  const handle = p.username || p.name;
+                                  return `
+                                    <div class="dw-ltc-member ${p.connected ? '' : 'offline'}">
+                                      <div class="dw-ltc-member-name">
+                                        <span class="dot ${p.connected ? '' : 'off'}"></span>
+                                        <span dir="ltr">@${escapeHtml(handle)}</span>${isMe ? ' (شما)' : ''}${p.isHost ? ' 👑' : ''}
+                                      </div>
+                                      ${
+                                        isHost
+                                          ? `
+                                        <div class="row" style="gap:4px;">
+                                          <select class="dw-move-select" data-dw-move-player="${p.id}" aria-label="تغییر تیم">
+                                            ${DOWR_TEAM_META.map(
+                                              (opt) =>
+                                                `<option value="${opt.id}" ${tm.id === opt.id ? 'selected' : ''}>${opt.emoji} ${toFarsiDigits(opt.id + 1)}</option>`
+                                            ).join('')}
+                                          </select>
+                                          ${
+                                            !isMe
+                                              ? `<button class="mini-icon-btn" data-kick="${p.id}" title="حذف">✕</button>`
+                                              : ''
+                                          }
+                                        </div>
+                                      `
+                                          : ''
+                                      }
+                                    </div>
+                                  `;
+                                })
+                                .join('')
+                            : '<div class="dw-ltc-empty">خالی (جای خالی برای تیم جدید)</div>'
+                        }
+                      </div>
+                      ${
+                        !amInThisTeam
+                          ? `<button type="button" class="dw-join-team-btn" data-dw-join-team="${tm.id}">+ پیوستن به ${tm.nameFa}</button>`
+                          : '<div class="dw-in-team-pill">✓ تیم شما</div>'
+                      }
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>
+            ${
+              players.length >= 2 && dwPopulatedTeamCount < 2
+                ? '<div class="ww-comp-pill warn" style="margin-top:10px;">⚠️ حداقل ۲ تیم مختلف لازم است (با شروع بازی خودکار تقسیم می‌شوید یا دکمه چینش تصادفی را بزنید).</div>'
+                : ''
+            }
+          `
+              : showTeamsPicker
               ? `
             <div class="teams-grid">
               <div class="team-col blue">
@@ -2900,6 +3037,55 @@
             </div>
           </section>
         `
+            : isDowr
+            ? `
+          <section class="card dw-rules-card">
+            <div class="card-title" style="margin-bottom: 8px;">
+              <span>📖 قوانین در ۲۰ ثانیه</span>
+              <span class="hub-pill-live">🔄 دُور</span>
+            </div>
+            <ol class="ww-rules-list">
+              <li>تیم‌های ۲ نفره دقیقاً <strong>روبه‌روی هم تو دایره</strong> می‌شینن و هر تیم یک <strong>تایمر شطرنجی</strong> اختصاصی داره!</li>
+              <li>تو نوبتت کلمه رو توضیح بده؛ به محض اینکه هم‌تیمیت حدس زد <strong>«✅ حدس زد!»</strong> رو بزن تا تایمر تیمت قفل بشه و نوبت ساعتگرد بچرخه.</li>
+              <li>اگه کلمه سخت بود بعد از <strong>۱۰ ثانیه</strong> دکمه <strong>«⏭️ تعویض کلمه»</strong> باز می‌شه — هر تیمی وقتش تموم شه حذف می‌شه تا آخرین تیم قهرمان شه!</li>
+            </ol>
+          </section>
+
+          <section class="card dw-lobby-card">
+            <div class="card-title">
+              <span>🔄 تنظیمات بازی دُور</span>
+              ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
+            </div>
+
+            <label class="field-label">⏱ زمان شطرنجی هر تیم</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[
+                { sec: 120, label: '۲ دقیقه' },
+                { sec: 150, label: '۲:۳۰ دقیقه' },
+                { sec: 180, label: '۳ دقیقه' },
+              ]
+                .map(
+                  (opt) => `
+                <button class="seg-btn ${dwTeamSeconds === opt.sec ? 'active' : ''}" data-dw-seconds="${opt.sec}" ${!isHost ? 'disabled' : ''}>
+                  ${opt.label}
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label" for="select-dw-category">📚 دسته‌بندی کلمات فارسی</label>
+            <select id="select-dw-category" class="input" ${!isHost ? 'disabled' : ''}>
+              ${dwCategoryOptions
+                .map(
+                  (opt) => `
+                <option value="${opt.id}" ${dwCategory === opt.id ? 'selected' : ''}>
+                  ${escapeHtml(opt.name)}
+                </option>`
+                )
+                .join('')}
+            </select>
+          </section>
+        `
             : `
           <section class="card">
             <div class="card-title">
@@ -2970,7 +3156,7 @@
         ${
           isHost
             ? `<button id="btn-start-game" class="btn btn-green" style="min-height: 58px; font-size: 1.15rem;">
-                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : isFishbowl ? '🐠 شروع بازی تنگ ماهی!' : '🚀 شروع بازی!'}
+                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : isFishbowl ? '🐠 شروع بازی تنگ ماهی!' : isDowr ? '🔄 شروع بازی دُور!' : '🚀 شروع بازی!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
                 ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) برای شروع بازی...
@@ -3039,6 +3225,26 @@
     if (balanceBtn) {
       balanceBtn.addEventListener('click', () => sendWS({ type: 'balance_teams' }));
     }
+
+    // Dowr (دُور) Lobby multi-pair team picker controls
+    const dwRandomizeBtn = document.getElementById('btn-dw-randomize');
+    if (dwRandomizeBtn) {
+      dwRandomizeBtn.addEventListener('click', () => sendWS({ type: 'dw_randomize_teams' }));
+    }
+    document.querySelectorAll('[data-dw-join-team]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        sendWS({ type: 'dw_set_team', teamIndex: Number(btn.dataset.dwJoinTeam) });
+      });
+    });
+    document.querySelectorAll('[data-dw-move-player]').forEach((sel) => {
+      sel.addEventListener('change', (e) => {
+        sendWS({
+          type: 'dw_set_team',
+          targetId: sel.dataset.dwMovePlayer,
+          teamIndex: Number(e.target.value),
+        });
+      });
+    });
 
     document.querySelectorAll('[data-kick]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -3246,6 +3452,21 @@
             type: 'update_settings',
             settings: { fbAllowPass: e.target.checked },
           });
+        });
+      }
+      // Dowr (دُور) Lobby Settings
+      document.querySelectorAll('[data-dw-seconds]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { dwTeamSeconds: Number(btn.dataset.dwSeconds) },
+          })
+        );
+      });
+      const selectDwCat = document.getElementById('select-dw-category');
+      if (selectDwCat) {
+        selectDwCat.addEventListener('change', (e) => {
+          sendWS({ type: 'update_settings', settings: { dwCategory: e.target.value } });
         });
       }
       document.getElementById('btn-start-game').addEventListener('click', () => {

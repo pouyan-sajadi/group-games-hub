@@ -5,6 +5,7 @@ const { WerewordsGame } = require('./werewords');
 const { FakinItGame } = require('./fakin-it');
 const { AvalonGame } = require('./avalon');
 const { FishbowlGame } = require('./fishbowl');
+const { DowrGame } = require('./dowr');
 
 /**
  * Central catalog of all games in the Group Games Hub.
@@ -115,6 +116,19 @@ const GAME_REGISTRY = [
     supportsMidGameJoin: true,
     descriptionFa: 'همه کلمه‌های خودشون رو می‌ریزن تو تنگ ماهی! همون کلمه‌ها در ۳ دور خنده‌دار: توضیح آزاد، فقط ۱ کلمه، و پانتومیم!',
     create: (room, broadcastFn, hooks) => new FishbowlGame(room, broadcastFn, hooks),
+  },
+  {
+    id: 'dowr',
+    nameFa: 'دُور',
+    nameEn: 'Dowr',
+    emoji: '🔄',
+    mode: 'teams',
+    minPlayers: 2,
+    maxPlayers: 16,
+    status: 'live',
+    supportsMidGameJoin: false,
+    descriptionFa: 'تیم‌های دو نفره روبه‌روی هم تو دایره! کلمه رو توضیح بده، تایمر تیمت رو متوقف کن و نوبت رو بچرخون؛ تیمی که وقتش تموم شه حذف می‌شه!',
+    create: (room, broadcastFn, hooks) => new DowrGame(room, broadcastFn, hooks),
   },
 ];
 

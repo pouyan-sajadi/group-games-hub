@@ -664,6 +664,107 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
           }
         }
         break;
+      // --- Dowr (دُور) Lobby & In-Game actions ---
+      case 'dw_set_team':
+        currentRoom.setDowrTeam(
+          currentPlayerId,
+          msg.targetId || currentPlayerId,
+          msg.teamIndex
+        );
+        break;
+      case 'dw_randomize_teams':
+        if (currentPlayerId === currentRoom.hostId) {
+          currentRoom.dwRandomizeTeams(currentPlayerId);
+        }
+        break;
+      case 'dw_start_play':
+        if (typeof currentRoom.game.startPlay === 'function') {
+          const res = currentRoom.game.startPlay(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_ready_now':
+        if (typeof currentRoom.game.readyNow === 'function') {
+          const res = currentRoom.game.readyNow(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_word_guessed':
+        if (typeof currentRoom.game.wordGuessed === 'function') {
+          const res = currentRoom.game.wordGuessed(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_skip_word':
+        if (typeof currentRoom.game.skipWord === 'function') {
+          const res = currentRoom.game.skipWord(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_foul':
+        if (typeof currentRoom.game.reportFoul === 'function') {
+          const res = currentRoom.game.reportFoul(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_undo_last_guess':
+        if (typeof currentRoom.game.undoLastGuess === 'function') {
+          const res = currentRoom.game.undoLastGuess(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_pause':
+        if (typeof currentRoom.game.pauseGame === 'function') {
+          const res = currentRoom.game.pauseGame(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_resume':
+        if (typeof currentRoom.game.resumeGame === 'function') {
+          const res = currentRoom.game.resumeGame(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_host_replace_word':
+        if (typeof currentRoom.game.hostReplaceWord === 'function') {
+          const res = currentRoom.game.hostReplaceWord(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_skip_player':
+        if (typeof currentRoom.game.skipActivePlayer === 'function') {
+          const res = currentRoom.game.skipActivePlayer(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'dw_continue_checkpoint':
+        if (typeof currentRoom.game.continueCheckpoint === 'function') {
+          const res = currentRoom.game.continueCheckpoint(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
       default:
         break;
     }

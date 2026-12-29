@@ -275,9 +275,6 @@
                 : item.status === 'foul'
                 ? 'foul'
                 : 'pass';
-            const diffBadge = item.difficultyEmoji
-              ? `<span class="rc-log-diff">${escapeHtml(item.difficultyEmoji)}</span>`
-              : '';
             if (editable) {
               return `
                 <button
@@ -285,14 +282,14 @@
                   class="rc-log-item editable ${statusClass}"
                   data-rc-toggle-idx="${idx}"
                 >
-                  <span class="rc-log-word">${diffBadge}${escapeHtml(item.word || '')}</span>
+                  <span class="rc-log-word">${escapeHtml(item.word || '')}</span>
                   <span class="rc-log-status">${statusBadge(item.status)} ✏️</span>
                 </button>
               `;
             }
             return `
               <div class="rc-log-item ${statusClass}">
-                <span class="rc-log-word">${diffBadge}${escapeHtml(item.word || '')}</span>
+                <span class="rc-log-word">${escapeHtml(item.word || '')}</span>
                 <span class="rc-log-status">${statusBadge(item.status)}</span>
               </div>
             `;
@@ -345,7 +342,6 @@
         <div class="rc-meta-strip">
           <span class="rc-meta-pill">🎭 نوبت ${toFarsiDigits(turnNum)} از ${toFarsiDigits(totalTurns)}</span>
           <span class="rc-meta-pill">⏱ ${toFarsiDigits(durSec)} ثانیه</span>
-          <span class="rc-meta-pill">${escapeHtml(diffMeta.emoji)} ${escapeHtml(diffMeta.name)}</span>
         </div>
 
         <section class="rc-spotlight" style="--rc-team-color: ${escapeHtml(team.color || '#8b5cf6')};">
@@ -527,17 +523,6 @@
           wordEl.classList.add('rc-word-pop');
         }
       }
-
-      const diffEl = document.getElementById('rc-word-diff');
-      if (diffEl) {
-        const nextDiff = `${g.currentWord.difficultyEmoji || '🎭'} ${g.currentWord.difficultyName || ''}`;
-        if (diffEl.textContent !== nextDiff) {
-          diffEl.textContent = nextDiff;
-        }
-        if (g.currentWord.difficultyColor) {
-          diffEl.style.setProperty('--rc-diff-color', g.currentWord.difficultyColor);
-        }
-      }
     }
 
     // 5. Update spectator live log
@@ -609,13 +594,8 @@
       };
       stageHtml = `
         <section class="rc-word-stage rc-director-stage" style="--rc-team-color: ${escapeHtml(team.color || '#8b5cf6')};">
-          <div class="rc-stage-top">
+          <div class="rc-stage-top" style="justify-content: center;">
             <span class="rc-privacy-pill">🎮 کارگردان • فقط دستور حرکت بدن بده!</span>
-            <span
-              id="rc-word-diff"
-              class="rc-diff-badge"
-              style="--rc-diff-color: ${escapeHtml(w.difficultyColor || '#8b5cf6')};"
-            >${escapeHtml(w.difficultyEmoji || '🎭')} ${escapeHtml(w.difficultyName || '')}</span>
           </div>
           <div id="rc-current-word" class="rc-current-word rc-word-pop">
             ${escapeHtml(w.word)}
@@ -686,13 +666,8 @@
           w
             ? `
           <section class="rc-word-stage rc-spectator-stage" style="--rc-team-color: ${escapeHtml(team.color || '#8b5cf6')};">
-            <div class="rc-stage-top">
+            <div class="rc-stage-top" style="justify-content: center;">
               <span class="rc-spectator-pill">👀 بقیه تیم‌ها ببینن و بخندن — ساکت باشین لو نره!</span>
-              <span
-                id="rc-word-diff"
-                class="rc-diff-badge"
-                style="--rc-diff-color: ${escapeHtml(w.difficultyColor || '#8b5cf6')};"
-              >${escapeHtml(w.difficultyEmoji || '🎭')} ${escapeHtml(w.difficultyName || '')}</span>
             </div>
             <div id="rc-current-word" class="rc-current-word rc-word-pop">
               ${escapeHtml(w.word)}

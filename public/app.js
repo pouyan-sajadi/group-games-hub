@@ -2519,9 +2519,6 @@
       ? Number(settings.rcTurnDuration)
       : 90;
     const rcRounds = [1, 2].includes(Number(settings.rcRounds)) ? Number(settings.rcRounds) : 1;
-    const rcDifficulty = ['mix', 'easy', 'medium', 'hard'].includes(settings.rcDifficulty)
-      ? settings.rcDifficulty
-      : 'mix';
     const rcMaxPasses = [2, 3, -1].includes(Number(settings.rcMaxPasses))
       ? Number(settings.rcMaxPasses)
       : 3;
@@ -3380,23 +3377,6 @@
               </button>
             </div>
 
-            <label class="field-label">🎯 سطح سختی حرکت‌ها (۲۰۰ حرکت پانتومیمی)</label>
-            <div class="seg-group" style="margin-bottom: 14px;">
-              ${[
-                { id: 'mix', label: '🎲 مخلوط' },
-                { id: 'easy', label: '🟢 آسان' },
-                { id: 'medium', label: '🟡 متوسط' },
-                { id: 'hard', label: '🔥 سخت' },
-              ]
-                .map(
-                  (opt) => `
-                <button class="seg-btn ${rcDifficulty === opt.id ? 'active' : ''}" data-rc-difficulty="${opt.id}" ${!isHost ? 'disabled' : ''}>
-                  ${opt.label}
-                </button>`
-                )
-                .join('')}
-            </div>
-
             <label class="field-label">⏭️ سقف رد کردن در هر نوبت</label>
             <div class="seg-group" style="margin-bottom: 14px;">
               ${[
@@ -3834,14 +3814,6 @@
           sendWS({
             type: 'update_settings',
             settings: { rcRounds: Number(btn.dataset.rcRounds) },
-          })
-        );
-      });
-      document.querySelectorAll('[data-rc-difficulty]').forEach((btn) => {
-        btn.addEventListener('click', () =>
-          sendWS({
-            type: 'update_settings',
-            settings: { rcDifficulty: btn.dataset.rcDifficulty },
           })
         );
       });

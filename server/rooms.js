@@ -71,7 +71,6 @@ class Room {
       // Reverse Charades (عروسک‌گردان) settings
       rcTurnDuration: 90, // 60 | 90 | 120
       rcRounds: 1, // 1 | 2
-      rcDifficulty: 'mix', // 'mix' | 'easy' | 'medium' | 'hard'
       rcMaxPasses: 3, // 2 | 3 | -1 (unlimited)
       rcShowWordToSpectators: true, // boolean
     };
@@ -777,9 +776,6 @@ class Room {
     if (typeof patch.rcRounds === 'number' || typeof patch.rcRounds === 'string') {
       const r = Number(patch.rcRounds);
       if ([1, 2].includes(r)) this.settings.rcRounds = r;
-    }
-    if (['mix', 'easy', 'medium', 'hard'].includes(patch.rcDifficulty)) {
-      this.settings.rcDifficulty = patch.rcDifficulty;
     }
     if (typeof patch.rcMaxPasses === 'number' || typeof patch.rcMaxPasses === 'string') {
       const p = Number(patch.rcMaxPasses);

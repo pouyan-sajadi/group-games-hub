@@ -110,7 +110,14 @@ const server = http.createServer(async (req, res) => {
   const pathname = parsedUrl.pathname;
   const method = (req.method || 'GET').toUpperCase();
 
-  if (pathname === '/api/health' && method === 'GET') {
+  if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+    if (method === 'HEAD') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      return res.end();
+    }
     const games = getGameCatalog();
     return sendJSON(res, 200, {
       ok: true,

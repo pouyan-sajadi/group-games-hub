@@ -643,6 +643,36 @@ async function deleteMember(rawUsername) {
   }
 }
 
+const DB_KEEPALIVE_INTERVAL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const DB_KEEPALIVE_RETRY_MS = 60 * 60 * 1000; // retry after 1 hour if a ping fails
+let lastDbKeepAliveAt = 0;
+let dbKeepAliveInFlight = false;
+
+/**
+ * Lightweight, non-blocking Supabase keep-alive triggered from /api/health.
+ * Runs at most ONE tiny read per 24 hours to prevent Supabase Free Tier's
+ * 7-day inactivity pause without adding DB load or slowing down health checks.
+ */
+function keepAliveIfDue() {
+  if (!isConfigured() || dbKeepAliveInFlight) return false;
+  const now = Date.now();
+  if (now - lastDbKeepAliveAt < DB_KEEPALIVE_INTERVAL_MS) return false;
+
+  dbKeepAliveInFlight = true;
+  lastDbKeepAliveAt = now;
+
+  supabaseRequest('members?select=id&limit=1', { method: 'GET' })
+    .catch((err) => {
+      console.warn('[persistence] keepAliveIfDue error:', err.message);
+      lastDbKeepAliveAt = Date.now() - DB_KEEPALIVE_INTERVAL_MS + DB_KEEPALIVE_RETRY_MS;
+    })
+    .finally(() => {
+      dbKeepAliveInFlight = false;
+    });
+
+  return true;
+}
+
 module.exports = {
   isConfigured,
   cleanUsernameInput,
@@ -655,4 +685,5 @@ module.exports = {
   touchMember,
   recordGameSession,
   getMemberProfile,
+  keepAliveIfDue,
 };

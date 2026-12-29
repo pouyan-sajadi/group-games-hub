@@ -111,6 +111,7 @@ const server = http.createServer(async (req, res) => {
   const method = (req.method || 'GET').toUpperCase();
 
   if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+    persistence.keepAliveIfDue();
     if (method === 'HEAD') {
       res.writeHead(200, {
         'Content-Type': 'application/json; charset=utf-8',

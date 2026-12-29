@@ -6,6 +6,7 @@ const { FakinItGame } = require('./fakin-it');
 const { AvalonGame } = require('./avalon');
 const { FishbowlGame } = require('./fishbowl');
 const { DowrGame } = require('./dowr');
+const { ReverseCharadesGame } = require('./reverse-charades');
 
 /**
  * Central catalog of all games in the Group Games Hub.
@@ -79,19 +80,6 @@ const GAME_REGISTRY = [
     create: (room, broadcastFn, hooks) => new PublicGoodsGame(room, broadcastFn, hooks),
   },
   {
-    id: 'mind-lab',
-    nameFa: 'آزمایشگاه ذهن',
-    nameEn: 'Mind Lab Game-Theory Arena',
-    emoji: '🧠',
-    mode: 'game-theory',
-    minPlayers: 4,
-    maxPlayers: 16,
-    status: 'planned',
-    supportsMidGameJoin: true,
-    descriptionFa: 'مینی‌گیم‌های نظریه بازی، حراج، مزایده و استراتژی جمعی برای ذهن‌های تیز!',
-    create: null,
-  },
-  {
     id: 'avalon',
     nameFa: 'آوالون',
     nameEn: 'Avalon',
@@ -129,6 +117,19 @@ const GAME_REGISTRY = [
     supportsMidGameJoin: false,
     descriptionFa: 'تیم‌های دو نفره روبه‌روی هم تو دایره! کلمه رو توضیح بده، تایمر تیمت رو متوقف کن و نوبت رو بچرخون؛ تیمی که وقتش تموم شه حذف می‌شه!',
     create: (room, broadcastFn, hooks) => new DowrGame(room, broadcastFn, hooks),
+  },
+  {
+    id: 'reverse-charades',
+    nameFa: 'عروسک‌گردان',
+    nameEn: 'Reverse Charades',
+    emoji: '🎭',
+    mode: 'teams',
+    minPlayers: 4,
+    maxPlayers: 16,
+    status: 'live',
+    supportsMidGameJoin: false,
+    descriptionFa: 'پانتومیم برعکس در تیم‌های ۲ نفره! کارگردان فقط با دستور دادن به بدن هم‌تیمی‌ش (بدون اسم بردن و بدون اجرا) کمک می‌کنه تا خودش حدس بزنه داره چیکار می‌کنه!',
+    create: (room, broadcastFn, hooks) => new ReverseCharadesGame(room, broadcastFn, hooks),
   },
 ];
 

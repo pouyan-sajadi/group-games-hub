@@ -33,6 +33,7 @@ class HeadsUpGame {
     this.countdownTimer = null;
     this.turnTimer = null;
     this.lastActionAt = 0;
+    this.phaseEnteredAt = Date.now();
   }
 
   clearTimers() {
@@ -133,6 +134,7 @@ class HeadsUpGame {
     }
 
     this.phase = 'turn_ready';
+    this.phaseEnteredAt = Date.now();
     this.turnHistory = [];
     this.currentWord = null;
     this.countdownEndsAt = null;
@@ -401,9 +403,34 @@ class HeadsUpGame {
     this.broadcast();
   }
 
-  nextTurn(playerId) {
-    if (this.phase !== 'turn_summary' && this.phase !== 'turn_ready') return;
+  nextTurn(playerId, expectedTurnIndex) {
+    // Strictly advance from turn_summary ONLY — prevents simultaneous Active+Host taps
+    // or double-taps from accidentally skipping the next player's turn_ready!
+    if (this.phase !== 'turn_summary') return;
     if (playerId !== this.room.hostId && playerId !== this.getCurrentPlayerId()) return;
+    if (
+      expectedTurnIndex !== undefined &&
+      expectedTurnIndex !== null &&
+      Number(expectedTurnIndex) !== this.turnIndex
+    ) {
+      return;
+    }
+    this.turnIndex += 1;
+    this._prepareTurn();
+  }
+
+  skipTurn(playerId, expectedTurnIndex) {
+    // Host-only explicit skip during turn_ready, with 1.2s transition guard + turnIndex match
+    if (this.phase !== 'turn_ready') return;
+    if (playerId !== this.room.hostId) return;
+    if (Date.now() - (this.phaseEnteredAt || 0) < 1200) return;
+    if (
+      expectedTurnIndex !== undefined &&
+      expectedTurnIndex !== null &&
+      Number(expectedTurnIndex) !== this.turnIndex
+    ) {
+      return;
+    }
     this.turnIndex += 1;
     this._prepareTurn();
   }

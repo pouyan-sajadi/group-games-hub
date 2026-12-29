@@ -68,6 +68,12 @@ class Room {
       // Dowr (دُور) settings
       dwTeamSeconds: 150, // 120 | 150 | 180
       dwCategory: 'mix', // 'mix' | categoryId from data/farsi-words.js
+      // Reverse Charades (عروسک‌گردان) settings
+      rcTurnDuration: 90, // 60 | 90 | 120
+      rcRounds: 1, // 1 | 2
+      rcDifficulty: 'mix', // 'mix' | 'easy' | 'medium' | 'hard'
+      rcMaxPasses: 3, // 2 | 3 | -1 (unlimited)
+      rcShowWordToSpectators: true, // boolean
     };
 
     this.players.set(hostPlayer.id, hostPlayer);
@@ -266,7 +272,7 @@ class Room {
       this.game.clearTimers();
     }
     this.settings.gameType = gameType;
-    if (gameType === 'dowr') {
+    if (gameType === 'dowr' || gameType === 'reverse-charades') {
       this._ensureDowrTeamsAssigned();
     }
     this.game = this._initGame(gameType);
@@ -762,6 +768,25 @@ class Room {
     }
     if (typeof patch.dwCategory === 'string' && patch.dwCategory.length <= 32) {
       this.settings.dwCategory = patch.dwCategory;
+    }
+    // Reverse Charades (عروسک‌گردان) settings
+    if (typeof patch.rcTurnDuration === 'number' || typeof patch.rcTurnDuration === 'string') {
+      const d = Number(patch.rcTurnDuration);
+      if ([60, 90, 120].includes(d)) this.settings.rcTurnDuration = d;
+    }
+    if (typeof patch.rcRounds === 'number' || typeof patch.rcRounds === 'string') {
+      const r = Number(patch.rcRounds);
+      if ([1, 2].includes(r)) this.settings.rcRounds = r;
+    }
+    if (['mix', 'easy', 'medium', 'hard'].includes(patch.rcDifficulty)) {
+      this.settings.rcDifficulty = patch.rcDifficulty;
+    }
+    if (typeof patch.rcMaxPasses === 'number' || typeof patch.rcMaxPasses === 'string') {
+      const p = Number(patch.rcMaxPasses);
+      if ([2, 3, -1].includes(p)) this.settings.rcMaxPasses = p;
+    }
+    if (typeof patch.rcShowWordToSpectators === 'boolean') {
+      this.settings.rcShowWordToSpectators = patch.rcShowWordToSpectators;
     }
 
     this.touch();

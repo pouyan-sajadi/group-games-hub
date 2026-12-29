@@ -650,6 +650,9 @@
         if (window.DowrUI && typeof window.DowrUI.onStateUpdate === 'function') {
           window.DowrUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
         }
+        if (window.ReverseCharadesUI && typeof window.ReverseCharadesUI.onStateUpdate === 'function') {
+          window.ReverseCharadesUI.onStateUpdate(prevPhase, state, getStopClockCtx(), msg);
+        }
 
         if (msg.lastAction && isActiveMe) {
           if (msg.lastAction.by !== state.you) {
@@ -782,6 +785,9 @@
     }
     if (window.DowrUI && typeof window.DowrUI.cleanup === 'function') {
       window.DowrUI.cleanup();
+    }
+    if (window.ReverseCharadesUI && typeof window.ReverseCharadesUI.cleanup === 'function') {
+      window.ReverseCharadesUI.cleanup();
     }
     clearTimeout(state.syncWatchdogTimer);
     state.syncWatchdogTimer = null;
@@ -1311,6 +1317,8 @@
         nameFa: 'ساعت مخفی',
         nameEn: 'Stop Clock',
         emoji: '⏱️',
+        minPlayers: 2,
+        maxPlayers: 16,
         descriptionFa: 'شمارش معکوس پنهان! هر کی دیرتر بزنه حذف می‌شه و کمترین اختلاف زمان برنده است.',
       };
     }
@@ -1320,6 +1328,8 @@
         nameFa: 'صندوق حبابی و دوئل طلایی',
         nameEn: 'Bubble Pot & Golden Balls',
         emoji: '💰',
+        minPlayers: 2,
+        maxPlayers: 16,
         descriptionFa: 'با ۲۰ سکه شروع کن! اگه کل صندوق بین کف و سقف بمونه سکه‌هات ۲× می‌شه؛ کم باشه مالیات رکود و زیاد باشه حباب می‌ترکه — آخرش دوئل طلایی (تقسیم یا دزدی)!',
       };
     }
@@ -1329,6 +1339,8 @@
         nameFa: 'گرگینه کلمات',
         nameEn: 'Werewords',
         emoji: '🐺',
+        minPlayers: 4,
+        maxPlayers: 16,
         descriptionFa: 'با سوال بله و نه کلمه مخفی رو پیدا کن — مراقب گرگینه‌ها و مرلین باش!',
       };
     }
@@ -1338,6 +1350,8 @@
         nameFa: 'تابلو نکن!',
         nameEn: "Fakin' It",
         emoji: '🕵️',
+        minPlayers: 4,
+        maxPlayers: 16,
         descriptionFa: 'همه همزمان یه حرکت حضوری انجام می‌دن جز جاسوس! کی داره از رو بقیه تقلید می‌کنه؟',
       };
     }
@@ -1347,6 +1361,8 @@
         nameFa: 'آوالون',
         nameEn: 'Avalon',
         emoji: '⚔️',
+        minPlayers: 5,
+        maxPlayers: 12,
         descriptionFa: 'تیم خوب در برابر تیم بد! تیم ماموریت بساز، رای بده و حواست به مرلین و خرابکارها باشه.',
       };
     }
@@ -1356,6 +1372,8 @@
         nameFa: 'تنگ ماهی',
         nameEn: 'Fishbowl',
         emoji: '🐠',
+        minPlayers: 2,
+        maxPlayers: 16,
         descriptionFa: 'همه کلمه‌های خودشون رو می‌ریزن تو تنگ ماهی! همون کلمه‌ها در ۳ دور خنده‌دار: توضیح آزاد، فقط ۱ کلمه، و پانتومیم!',
       };
     }
@@ -1365,7 +1383,20 @@
         nameFa: 'دُور',
         nameEn: 'Dowr',
         emoji: '🔄',
+        minPlayers: 2,
+        maxPlayers: 16,
         descriptionFa: 'تیم‌های دو نفره روبه‌روی هم تو دایره! کلمه رو توضیح بده، تایمر تیمت رو متوقف کن و نوبت رو بچرخون؛ تیمی که وقتش تموم شه حذف می‌شه!',
+      };
+    }
+    if (gameType === 'reverse-charades') {
+      return {
+        id: 'reverse-charades',
+        nameFa: 'عروسک‌گردان',
+        nameEn: 'Reverse Charades',
+        emoji: '🎭',
+        minPlayers: 4,
+        maxPlayers: 16,
+        descriptionFa: 'پانتومیم برعکس در تیم‌های ۲ نفره! کارگردان فقط با دستور دادن به بدن هم‌تیمی‌ش کمک می‌کنه تا خودش حدس بزنه داره چیکار می‌کنه!',
       };
     }
     return {
@@ -1373,6 +1404,8 @@
       nameFa: 'هدزآپ',
       nameEn: 'Farsi Heads Up!',
       emoji: '🎯',
+      minPlayers: 2,
+      maxPlayers: 16,
       descriptionFa: 'گوشی رو بذار روی پیشونیت و با راهنمایی دوستات و تکون دادن سر، کلمه‌های فارسی رو حدس بزن!',
     };
   }
@@ -1761,6 +1794,14 @@
               maxPlayers: 16,
               descriptionFa: 'تیم‌های دو نفره روبه‌روی هم تو دایره! کلمه رو توضیح بده، تایمر تیمت رو متوقف کن و نوبت رو بچرخون؛ تیمی که وقتش تموم شه حذف می‌شه!',
             },
+            {
+              id: 'reverse-charades',
+              nameFa: 'عروسک‌گردان',
+              emoji: '🎭',
+              minPlayers: 4,
+              maxPlayers: 16,
+              descriptionFa: 'پانتومیم برعکس در تیم‌های ۲ نفره! به هم‌تیمی‌ت دستور بده بدنش رو چطور تکون بده تا خودش حدس بزنه داره چیکار می‌کنه!',
+            },
           ];
 
     if (!liveGames.some((g) => g.id === state.selectedHomeGame)) {
@@ -1813,6 +1854,8 @@
                     ? 'توضیح آزاد، ۱ کلمه و پانتومیم با کلمه‌های خودتون!'
                     : g.id === 'dowr'
                     ? 'تیم‌های ۲ نفره روبه‌روی هم با تایمر شطرنجی!'
+                    : g.id === 'reverse-charades'
+                    ? 'پانتومیم برعکس ۲ نفره — بدن هم‌تیمی‌ت رو هدایت کن تا حدس بزنه!'
                     : 'گوشی روی پیشونی و حدس کلمه با راهنمایی دوستان';
                 return `
                   <button
@@ -1825,6 +1868,9 @@
                       ${isSelected ? '<span class="live-game-check">✓</span>' : ''}
                     </div>
                     <div class="live-game-title">${escapeHtml(g.nameFa)}</div>
+                    <div class="live-game-players">
+                      👥 ${toFarsiDigits(g.minPlayers)} تا ${toFarsiDigits(g.maxPlayers)} نفر
+                    </div>
                     <div class="live-game-sub">${shortSub}</div>
                   </button>
                 `;
@@ -2373,6 +2419,13 @@
     ) {
       return window.DowrUI.render($app, getStopClockCtx());
     }
+    if (
+      state.room.settings.gameType === 'reverse-charades' &&
+      window.ReverseCharadesUI &&
+      typeof window.ReverseCharadesUI.render === 'function'
+    ) {
+      return window.ReverseCharadesUI.render($app, getStopClockCtx());
+    }
     if (phase === 'turn_ready') return renderTurnReady();
     if (phase === 'turn_countdown') return renderTurnCountdown();
     if (phase === 'turn_active') return renderTurnActive();
@@ -2436,10 +2489,18 @@
     const isAvalon = settings.gameType === 'avalon';
     const isFishbowl = settings.gameType === 'fishbowl';
     const isDowr = settings.gameType === 'dowr';
+    const isReverseCharades = settings.gameType === 'reverse-charades';
+    const isPairTeams = isDowr || isReverseCharades;
     const isTeamGame =
-      !isStopClock && !isPublicGoods && !isWerewords && !isFakinIt && !isAvalon && !isDowr;
+      !isStopClock &&
+      !isPublicGoods &&
+      !isWerewords &&
+      !isFakinIt &&
+      !isAvalon &&
+      !isDowr &&
+      !isReverseCharades;
     const showTeamsPicker = isFishbowl || (isTeamGame && settings.mode === 'teams');
-    // Dowr (دُور) settings & 8-team palette
+    // Dowr (دُور) & Reverse Charades (عروسک‌گردان) 2-person team buckets
     const DOWR_TEAM_META = [
       { id: 0, nameFa: 'تیم ۱', emoji: '🔵', color: '#3b82f6' },
       { id: 1, nameFa: 'تیم ۲', emoji: '🔴', color: '#f43f5e' },
@@ -2454,8 +2515,20 @@
       ? Number(settings.dwTeamSeconds)
       : 150;
     const dwCategory = typeof settings.dwCategory === 'string' && settings.dwCategory ? settings.dwCategory : 'mix';
+    const rcTurnDuration = [60, 90, 120].includes(Number(settings.rcTurnDuration))
+      ? Number(settings.rcTurnDuration)
+      : 90;
+    const rcRounds = [1, 2].includes(Number(settings.rcRounds)) ? Number(settings.rcRounds) : 1;
+    const rcDifficulty = ['mix', 'easy', 'medium', 'hard'].includes(settings.rcDifficulty)
+      ? settings.rcDifficulty
+      : 'mix';
+    const rcMaxPasses = [2, 3, -1].includes(Number(settings.rcMaxPasses))
+      ? Number(settings.rcMaxPasses)
+      : 3;
+    const rcShowWordToSpectators =
+      typeof settings.rcShowWordToSpectators === 'boolean' ? settings.rcShowWordToSpectators : true;
     const dwBuckets = Array.from({ length: 8 }, () => []);
-    if (isDowr) {
+    if (isPairTeams) {
       players.forEach((p, idx) => {
         const tid = Number.isInteger(p.dwTeam) && p.dwTeam >= 0 && p.dwTeam <= 7
           ? p.dwTeam
@@ -2469,6 +2542,7 @@
       Math.min(8, Math.max(dwHighestUsed + 1, Math.ceil(players.length / 2) + (players.length >= 4 ? 1 : 0)))
     );
     const dwPopulatedTeamCount = dwBuckets.filter((b) => b.length > 0).length;
+    const rcHasSoloTeam = dwBuckets.some((b) => b.length === 1);
     const dwCategoryOptions =
       state.categories.length > 0
         ? state.categories.map((c) => ({ id: c.id, name: `${c.emoji} ${c.name} (${toFarsiDigits(c.count)})` }))
@@ -2599,10 +2673,15 @@
       <main class="screen">
         ${renderRoomTopControls(renderConnectionPill())}
 
-        <div class="row" style="justify-content: space-between;">
-          <span style="font-weight: 800; color: #e2e8f0; font-size:0.95rem;">
-            ${escapeHtml(currentGame.emoji)} ${escapeHtml(currentGame.nameFa)}
-          </span>
+        <div class="row" style="justify-content: space-between; align-items: center;">
+          <div class="lobby-game-head">
+            <span style="font-weight: 800; color: #e2e8f0; font-size:0.98rem;">
+              ${escapeHtml(currentGame.emoji)} ${escapeHtml(currentGame.nameFa)}
+            </span>
+            <span class="lobby-game-players">
+              👥 ${toFarsiDigits(currentGame.minPlayers)} تا ${toFarsiDigits(currentGame.maxPlayers)} نفر
+            </span>
+          </div>
           ${
             isHost
               ? '<button id="btn-open-switcher" class="btn btn-secondary btn-sm">🎮 تغییر بازی</button>'
@@ -2642,7 +2721,7 @@
           <div class="card-title">
             <span>👥 بازیکنان (${toFarsiDigits(players.length)} نفر)</span>
             ${
-              isDowr && isHost
+              isPairTeams && isHost
                 ? '<button id="btn-dw-randomize" class="btn btn-secondary btn-sm">🎲 چینش تصادفی زوج‌ها</button>'
                 : showTeamsPicker && isHost
                 ? '<button id="btn-balance" class="btn btn-secondary btn-sm">🎲 تقسیم تصادفی</button>'
@@ -2651,7 +2730,7 @@
           </div>
 
           ${
-            isDowr
+            isPairTeams
               ? `
             <div class="dw-lobby-teams-grid">
               ${DOWR_TEAM_META.slice(0, dwVisibleTeamsCount)
@@ -2714,7 +2793,17 @@
                 .join('')}
             </div>
             ${
-              players.length >= 2 && dwPopulatedTeamCount < 2
+              isReverseCharades && (players.length < 4 || dwPopulatedTeamCount < 2 || rcHasSoloTeam)
+                ? `<div class="ww-comp-pill warn" style="margin-top:10px;">
+                    ${
+                      players.length < 4
+                        ? `⚠️ برای شروع عروسک‌گردان حداقل ۴ بازیکن در ۲ تیم ۲ نفره لازمه (الان ${toFarsiDigits(players.length)} نفر در اتاق هستن).`
+                        : rcHasSoloTeam
+                        ? '⚠️ هر تیم باید حداقل ۲ نفر (کارگردان + بازیگر) داشته باشه! بازیکن تک‌نفره رو جابه‌جا کن یا «🎲 چینش تصادفی زوج‌ها» رو بزن.'
+                        : '⚠️ حداقل ۲ تیم مختلف لازم است — بازیکنان رو در تیم‌های مختلف بچین یا «🎲 چینش تصادفی زوج‌ها» رو بزن.'
+                    }
+                  </div>`
+                : isDowr && players.length >= 2 && dwPopulatedTeamCount < 2
                 ? '<div class="ww-comp-pill warn" style="margin-top:10px;">⚠️ حداقل ۲ تیم مختلف لازم است (با شروع بازی خودکار تقسیم می‌شوید یا دکمه چینش تصادفی را بزنید).</div>'
                 : ''
             }
@@ -3249,6 +3338,93 @@
             </select>
           </section>
         `
+            : isReverseCharades
+            ? `
+          <section class="card rc-rules-card">
+            <div class="card-title" style="margin-bottom: 8px;">
+              <span>📖 قوانین در ۲۰ ثانیه</span>
+              <span class="hub-pill-live">🎭 عروسک‌گردان</span>
+            </div>
+            <ol class="ww-rules-list">
+              <li>تیم‌های ۲ نفره یکی‌درمیون نوبت می‌گیرن: یک نفر <strong>🎮 کارگردان</strong> می‌شه (فعل/حرکت رو روی گوشی می‌بینه) و هم‌تیمیش <strong>🕺 بازیگر</strong> می‌شه (کلمه رو نمی‌بینه!).</li>
+              <li>کارگردان فقط با <strong>دستور حرکت بدن</strong> هم‌تیمیش رو هدایت می‌کنه (مثلاً: «دست راستت رو بیار بالا، مچت رو بچرخون، دهنت رو باز کن!») تا بازیگر خودش حدس بزنه داره چیکار می‌کنه!</li>
+              <li><strong>ممنوع:</strong> گفتن اسم شیء یا فعل، صدا درآوردن یا نشون دادن حرکت با بدن خود کارگردان! هر تیم در هر دور ۲ نوبت می‌گیره تا هر دو نفر هم کارگردان بشن هم بازیگر.</li>
+            </ol>
+          </section>
+
+          <section class="card rc-lobby-card">
+            <div class="card-title">
+              <span>🎭 تنظیمات عروسک‌گردان</span>
+              ${!isHost ? '<span style="font-size:0.78rem;color:var(--text-muted)">فقط میزبان تغییر می‌دهد</span>' : ''}
+            </div>
+
+            <label class="field-label">⏱ زمان هر نوبت</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[60, 90, 120]
+                .map(
+                  (d) => `
+                <button class="seg-btn ${rcTurnDuration === d ? 'active' : ''}" data-rc-duration="${d}" ${!isHost ? 'disabled' : ''}>
+                  ${toFarsiDigits(d)} ثانیه
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label">🔄 تعداد دور (جابه‌جایی نقش‌ها)</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              <button class="seg-btn ${rcRounds === 1 ? 'active' : ''}" data-rc-rounds="1" ${!isHost ? 'disabled' : ''}>
+                ۱ دور (۲ نوبت هر تیم)
+              </button>
+              <button class="seg-btn ${rcRounds === 2 ? 'active' : ''}" data-rc-rounds="2" ${!isHost ? 'disabled' : ''}>
+                ۲ دور (۴ نوبت هر تیم)
+              </button>
+            </div>
+
+            <label class="field-label">🎯 سطح سختی حرکت‌ها (۲۰۰ حرکت پانتومیمی)</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[
+                { id: 'mix', label: '🎲 مخلوط' },
+                { id: 'easy', label: '🟢 آسان' },
+                { id: 'medium', label: '🟡 متوسط' },
+                { id: 'hard', label: '🔥 سخت' },
+              ]
+                .map(
+                  (opt) => `
+                <button class="seg-btn ${rcDifficulty === opt.id ? 'active' : ''}" data-rc-difficulty="${opt.id}" ${!isHost ? 'disabled' : ''}>
+                  ${opt.label}
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <label class="field-label">⏭️ سقف رد کردن در هر نوبت</label>
+            <div class="seg-group" style="margin-bottom: 14px;">
+              ${[
+                { val: 2, label: '۲ بار' },
+                { val: 3, label: '۳ بار' },
+                { val: -1, label: 'نامحدود' },
+              ]
+                .map(
+                  (opt) => `
+                <button class="seg-btn ${rcMaxPasses === opt.val ? 'active' : ''}" data-rc-passes="${opt.val}" ${!isHost ? 'disabled' : ''}>
+                  ${opt.label}
+                </button>`
+                )
+                .join('')}
+            </div>
+
+            <div class="toggle-row">
+              <div>
+                <div class="toggle-text">👀 نمایش کلمه برای بقیه تیم‌ها</div>
+                <div class="toggle-sub">روشن: بقیه جمع حرکت رو می‌بینن و می‌خندن (و حواسشون به خطا هست) • خاموش: فقط کارگردان می‌بینه</div>
+              </div>
+              <label class="switch">
+                <input id="chk-rc-spectators" type="checkbox" ${rcShowWordToSpectators ? 'checked' : ''} ${!isHost ? 'disabled' : ''} />
+                <span class="slider"></span>
+              </label>
+            </div>
+          </section>
+        `
             : `
           <section class="card ww-rules-card">
             <div class="card-title" style="margin-bottom: 8px;">
@@ -3331,7 +3507,7 @@
         ${
           isHost
             ? `<button id="btn-start-game" class="btn btn-green" style="min-height: 58px; font-size: 1.15rem;">
-                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isPublicGoods ? '💰 شروع بازی صندوق حبابی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : isFishbowl ? '🐠 شروع بازی تنگ ماهی!' : isDowr ? '🔄 شروع بازی دُور!' : '🎯 شروع بازی هدزآپ!'}
+                ${isStopClock ? '🚀 شروع بازی ساعت مخفی!' : isPublicGoods ? '💰 شروع بازی صندوق حبابی!' : isWerewords ? '🐺 شروع بازی گرگینه کلمات!' : isFakinIt ? '🕵️ شروع بازی تابلو نکن!' : isAvalon ? '⚔️ شروع بازی آوالون!' : isFishbowl ? '🐠 شروع بازی تنگ ماهی!' : isDowr ? '🔄 شروع بازی دُور!' : isReverseCharades ? '🎭 شروع بازی عروسک‌گردان!' : '🎯 شروع بازی هدزآپ!'}
               </button>`
             : `<div class="card" style="text-align:center; font-weight:700; color:#fde047;">
                 ⏳ منتظر میزبان (<span dir="ltr">@${escapeHtml(getHostUsername())}</span>) برای شروع بازی...
@@ -3644,6 +3820,48 @@
           sendWS({ type: 'update_settings', settings: { dwCategory: e.target.value } });
         });
       }
+      // Reverse Charades (عروسک‌گردان) Lobby Settings
+      document.querySelectorAll('[data-rc-duration]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { rcTurnDuration: Number(btn.dataset.rcDuration) },
+          })
+        );
+      });
+      document.querySelectorAll('[data-rc-rounds]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { rcRounds: Number(btn.dataset.rcRounds) },
+          })
+        );
+      });
+      document.querySelectorAll('[data-rc-difficulty]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { rcDifficulty: btn.dataset.rcDifficulty },
+          })
+        );
+      });
+      document.querySelectorAll('[data-rc-passes]').forEach((btn) => {
+        btn.addEventListener('click', () =>
+          sendWS({
+            type: 'update_settings',
+            settings: { rcMaxPasses: Number(btn.dataset.rcPasses) },
+          })
+        );
+      });
+      const chkRcSpectators = document.getElementById('chk-rc-spectators');
+      if (chkRcSpectators) {
+        chkRcSpectators.addEventListener('change', (e) => {
+          sendWS({
+            type: 'update_settings',
+            settings: { rcShowWordToSpectators: e.target.checked },
+          });
+        });
+      }
       document.getElementById('btn-start-game').addEventListener('click', () => {
         ensureAudio();
         state.showQr = false;
@@ -3851,7 +4069,10 @@
 
     const skipBtn = document.getElementById('btn-skip-turn');
     if (skipBtn) {
-      skipBtn.addEventListener('click', () => sendWS({ type: 'next_turn' }));
+      skipBtn.addEventListener('click', () => {
+        skipBtn.disabled = true;
+        sendWS({ type: 'skip_turn', expectedTurnIndex: g.turnIndex });
+      });
     }
 
     const backLobbyBtn = document.getElementById('btn-back-lobby');
@@ -4130,7 +4351,10 @@
 
     const nextBtn = document.getElementById('btn-next-turn');
     if (nextBtn) {
-      nextBtn.addEventListener('click', () => sendWS({ type: 'next_turn' }));
+      nextBtn.addEventListener('click', () => {
+        nextBtn.disabled = true;
+        sendWS({ type: 'next_turn', expectedTurnIndex: g.turnIndex });
+      });
     }
   }
 

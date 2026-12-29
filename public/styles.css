@@ -1455,6 +1455,34 @@ html.fh-portrait .forehead-screen {
   line-height: 1.3;
 }
 
+.live-game-players {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #a5b4fc;
+  background: rgba(99, 102, 241, 0.14);
+  border: 1px solid rgba(129, 140, 248, 0.24);
+  border-radius: 999px;
+  padding: 2px 8px;
+  width: fit-content;
+  margin-top: 2px;
+}
+
+.lobby-game-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lobby-game-players {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #a5b4fc;
+}
+
 .live-game-sub {
   font-size: 0.76rem;
   color: var(--text-muted);
@@ -7082,5 +7110,629 @@ html.fh-portrait .forehead-screen {
 
   .sc-stop-icon {
     font-size: 2rem;
+  }
+}
+
+/* --- Reverse Charades (عروسک‌گردان) --- */
+.rc-rules-card {
+  background: linear-gradient(145deg, rgba(236, 72, 153, 0.14), rgba(25, 34, 62, 0.9));
+  border-color: rgba(244, 114, 182, 0.34);
+}
+
+.rc-lobby-card {
+  background: linear-gradient(145deg, rgba(139, 92, 246, 0.14), rgba(25, 34, 62, 0.9));
+  border-color: rgba(167, 139, 250, 0.32);
+}
+
+.rc-screen {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.rc-grow {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.rc-scoreboard {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rc-score-pill {
+  flex: 1 1 110px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1.5px solid rgba(148, 163, 184, 0.22);
+  border-color: color-mix(in srgb, var(--rc-team-color, #94a3b8) 38%, transparent);
+}
+
+.rc-score-pill.active {
+  background: rgba(99, 102, 241, 0.18);
+  background: color-mix(in srgb, var(--rc-team-color, #6366f1) 18%, rgba(15, 23, 42, 0.85));
+  border-color: var(--rc-team-color, #818cf8);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.rc-score-team {
+  font-weight: 800;
+  font-size: 0.84rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-score-num {
+  font-weight: 900;
+  font-size: 1rem;
+  color: #fef08a;
+  flex-shrink: 0;
+}
+
+.rc-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.rc-meta-pill {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.rc-spotlight {
+  text-align: center;
+  padding: 18px 16px;
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(139, 92, 246, 0.18), rgba(15, 23, 42, 0.92));
+  border: 1.5px solid rgba(167, 139, 250, 0.34);
+  border-color: color-mix(in srgb, var(--rc-team-color, #a78bfa) 48%, transparent);
+}
+
+.rc-team-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-weight: 900;
+  font-size: 0.84rem;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid var(--rc-team-color, #818cf8);
+  color: #f8fafc;
+  margin-bottom: 8px;
+}
+
+.rc-spotlight-title {
+  margin: 0 0 12px;
+  font-size: 1.25rem;
+  font-weight: 900;
+}
+
+.rc-roles-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  text-align: right;
+  margin-bottom: 12px;
+}
+
+.rc-role-card {
+  min-width: 0;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(15, 23, 42, 0.74);
+  border: 1.5px solid rgba(148, 163, 184, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.rc-role-card.is-me {
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.1);
+}
+
+.rc-role-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  font-weight: 900;
+  color: #c4b5fd;
+}
+
+.rc-you-chip {
+  font-size: 0.7rem;
+  font-weight: 900;
+  background: #fde047;
+  color: #0f172a;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.rc-role-name {
+  font-size: 0.96rem;
+  font-weight: 900;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rc-role-desc {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.rc-offline-tag {
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #fca5a5;
+}
+
+.rc-rule-box {
+  font-size: 0.8rem;
+  line-height: 1.55;
+  color: #e2e8f0;
+  background: rgba(15, 23, 42, 0.6);
+  border: 1px dashed rgba(244, 114, 182, 0.4);
+  border-radius: 12px;
+  padding: 10px 12px;
+  text-align: right;
+}
+
+.rc-btn-hero {
+  min-height: 60px;
+  font-size: 1.12rem;
+  font-weight: 900;
+}
+
+.rc-wait-card {
+  text-align: center;
+  font-weight: 800;
+  color: #fde047;
+}
+
+.rc-muted-note {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  margin: 6px 0 0;
+}
+
+.rc-host-row,
+.rc-util-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.rc-timer-card {
+  padding: 12px 14px;
+}
+
+.rc-timer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.rc-pill-team,
+.rc-pill-score {
+  font-size: 0.82rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+}
+
+.rc-pill-score {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+.rc-live-timer {
+  font-size: 1.75rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: #f8fafc;
+}
+
+.rc-live-timer.urgent {
+  color: #fb7185;
+  animation: pulse 0.65s infinite alternate;
+}
+
+.rc-timer-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  overflow: hidden;
+}
+
+.rc-timer-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #34d399, #818cf8);
+  transition: width 0.12s linear;
+}
+
+.rc-timer-fill.urgent {
+  background: linear-gradient(90deg, #f43f5e, #fb923c);
+}
+
+.rc-word-stage {
+  padding: 18px 16px;
+  border-radius: 18px;
+  text-align: center;
+  border: 1.5px solid rgba(167, 139, 250, 0.35);
+  background: linear-gradient(155deg, rgba(99, 102, 241, 0.2), rgba(15, 23, 42, 0.92));
+}
+
+.rc-spectator-stage {
+  background: linear-gradient(155deg, rgba(236, 72, 153, 0.14), rgba(15, 23, 42, 0.92));
+  border-color: rgba(244, 114, 182, 0.34);
+}
+
+.rc-stage-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.rc-privacy-pill,
+.rc-spectator-pill,
+.rc-diff-badge {
+  font-size: 0.76rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.rc-privacy-pill {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+.rc-spectator-pill {
+  background: rgba(244, 114, 182, 0.16);
+  color: #fbcfe8;
+  border: 1px solid rgba(244, 114, 182, 0.35);
+}
+
+.rc-diff-badge {
+  background: rgba(148, 163, 184, 0.18);
+  background: color-mix(in srgb, var(--rc-diff-color, #94a3b8) 18%, rgba(15, 23, 42, 0.75));
+  color: #f8fafc;
+  border: 1px solid var(--rc-diff-color, rgba(148, 163, 184, 0.35));
+}
+
+.rc-current-word {
+  font-size: clamp(1.65rem, 6.5vw, 2.35rem);
+  font-weight: 900;
+  line-height: 1.35;
+  color: #ffffff;
+  margin: 8px 0 12px;
+  word-break: break-word;
+}
+
+.rc-word-pop {
+  animation: rcWordPop 0.22s ease-out;
+}
+
+@keyframes rcWordPop {
+  from {
+    opacity: 0.35;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.rc-passes-pill {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.65);
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.rc-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rc-btn-correct,
+.rc-btn-pass {
+  min-height: 64px;
+  font-size: 1.06rem;
+  font-weight: 900;
+}
+
+.rc-actor-stage {
+  text-align: center;
+  padding: 24px 16px;
+  background: linear-gradient(155deg, rgba(16, 185, 129, 0.16), rgba(15, 23, 42, 0.92));
+  border-color: rgba(52, 211, 153, 0.35);
+}
+
+.rc-actor-icon {
+  font-size: 3rem;
+  margin-bottom: 8px;
+}
+
+.rc-actor-title {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+  font-weight: 900;
+}
+
+.rc-actor-desc {
+  margin: 0 0 14px;
+  font-size: 0.9rem;
+  line-height: 1.6;
+  color: #cbd5e1;
+}
+
+.rc-actor-score-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  font-weight: 800;
+  color: #6ee7b7;
+}
+
+.rc-actor-score-icon {
+  font-size: 1.1rem;
+}
+
+.rc-spectator-pair {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin-top: 8px;
+}
+
+.rc-log-card {
+  padding: 14px;
+}
+
+.rc-word-log {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.rc-log-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 0.88rem;
+  text-align: right;
+}
+
+.rc-log-item.editable {
+  cursor: pointer;
+}
+
+.rc-log-item.correct {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.rc-log-item.pass {
+  border-color: rgba(251, 191, 36, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+}
+
+.rc-log-item.foul {
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.12);
+}
+
+.rc-log-word {
+  font-weight: 800;
+  min-width: 0;
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+
+.rc-log-diff {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.rc-log-status {
+  font-size: 0.78rem;
+  font-weight: 800;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.rc-empty-log {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.rc-edit-hint {
+  margin: 0 0 10px;
+  font-size: 0.8rem;
+  color: #fde047;
+  font-weight: 700;
+}
+
+.rc-summary-emoji {
+  font-size: 2.2rem;
+  margin-bottom: 4px;
+}
+
+.rc-summary-score {
+  font-size: 1.35rem;
+  font-weight: 900;
+  color: #6ee7b7;
+  margin: 6px 0;
+}
+
+.rc-summary-stats {
+  font-size: 0.84rem;
+  color: #cbd5e1;
+  font-weight: 700;
+}
+
+.rc-podium {
+  text-align: center;
+  padding: 22px 16px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(250, 204, 21, 0.18), rgba(139, 92, 246, 0.18), rgba(15, 23, 42, 0.92));
+  border: 1.5px solid rgba(250, 204, 21, 0.45);
+}
+
+.rc-podium-trophy {
+  font-size: 3rem;
+  margin-bottom: 6px;
+}
+
+.rc-podium-title {
+  margin: 0 0 6px;
+  font-size: 1.35rem;
+  font-weight: 900;
+}
+
+.rc-podium-members {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-bottom: 8px;
+}
+
+.rc-podium-score {
+  display: inline-block;
+  font-size: 1rem;
+  font-weight: 900;
+  color: #fef08a;
+  background: rgba(15, 23, 42, 0.72);
+  padding: 5px 14px;
+  border-radius: 999px;
+}
+
+.rc-rankings,
+.rc-turns-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rc-rank-row,
+.rc-turn-log-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.rc-rank-row.winner {
+  border-color: rgba(250, 204, 21, 0.5);
+  background: rgba(250, 204, 21, 0.1);
+}
+
+.rc-rank-main,
+.rc-turn-log-info {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.rc-rank-title,
+.rc-turn-log-team {
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+
+.rc-rank-members,
+.rc-turn-log-pair {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.rc-rank-stats {
+  text-align: left;
+  flex-shrink: 0;
+}
+
+.rc-rank-pts,
+.rc-turn-log-score {
+  font-weight: 900;
+  font-size: 0.95rem;
+  color: #6ee7b7;
+  flex-shrink: 0;
+}
+
+.rc-rank-meta {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+@media (max-width: 400px) {
+  .rc-roles-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .rc-action-grid {
+    grid-template-columns: 1fr;
   }
 }

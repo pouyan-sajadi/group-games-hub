@@ -356,7 +356,12 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
         break;
       case 'next_turn':
         if (typeof currentRoom.game.nextTurn === 'function') {
-          currentRoom.game.nextTurn(currentPlayerId);
+          currentRoom.game.nextTurn(currentPlayerId, msg.expectedTurnIndex);
+        }
+        break;
+      case 'skip_turn':
+        if (typeof currentRoom.game.skipTurn === 'function') {
+          currentRoom.game.skipTurn(currentPlayerId, msg.expectedTurnIndex);
         }
         break;
       case 'back_to_lobby':
@@ -846,6 +851,63 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
       case 'dw_continue_checkpoint':
         if (typeof currentRoom.game.continueCheckpoint === 'function') {
           const res = currentRoom.game.continueCheckpoint(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      // --- Reverse Charades (عروسک‌گردان) actions ---
+      case 'rc_start_turn':
+        if (typeof currentRoom.game.startTurn === 'function') {
+          const res = currentRoom.game.startTurn(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'rc_word_action':
+        if (typeof currentRoom.game.handleWordAction === 'function') {
+          const res = currentRoom.game.handleWordAction(currentPlayerId, msg.action);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'rc_foul':
+        if (typeof currentRoom.game.reportFoul === 'function') {
+          const res = currentRoom.game.reportFoul(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'rc_end_turn':
+        if (typeof currentRoom.game.endTurnEarly === 'function') {
+          const res = currentRoom.game.endTurnEarly(currentPlayerId);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'rc_toggle_word':
+        if (typeof currentRoom.game.toggleWordStatus === 'function') {
+          const res = currentRoom.game.toggleWordStatus(currentPlayerId, msg.index);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'rc_next_turn':
+        if (typeof currentRoom.game.nextTurn === 'function') {
+          const res = currentRoom.game.nextTurn(currentPlayerId, msg.expectedTurnIndex);
+          if (res && res.error) {
+            wsClient.sendJSON({ type: 'error', message: res.error });
+          }
+        }
+        break;
+      case 'rc_skip_turn':
+        if (typeof currentRoom.game.skipTurn === 'function') {
+          const res = currentRoom.game.skipTurn(currentPlayerId, msg.expectedTurnIndex);
           if (res && res.error) {
             wsClient.sendJSON({ type: 'error', message: res.error });
           }

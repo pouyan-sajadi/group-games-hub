@@ -335,7 +335,7 @@ class AvalonGame {
         this.privateIntel.set(pid, {
           labelFa: hasVisibleEvil ? '👁️ اعضای تیم بد که می‌شناسی:' : null,
           noteFa: !hasVisibleEvil
-            ? 'در این حالت تست تک‌نفره بازیکن تیم بدی در بازی نیست!'
+            ? 'بازیکن تیم بدی در این دست وجود ندارد.'
             : hasMordred
             ? '⚠️ یادت باشه موردرد از چشمت پنهانه و تو این لیست نیست!'
             : 'تمام اعضای تیم بد همین‌ها هستن — هویتت رو لو نده!',
@@ -534,6 +534,10 @@ class AvalonGame {
     if (!this.participantIds.includes(targetId)) {
       return { error: 'بازیکن انتخاب‌شده معتبر نیست.' };
     }
+    const targetPs = this.playersState.get(targetId);
+    if (targetPs && targetPs.removed) {
+      return { error: 'این بازیکن از اتاق حذف شده است.' };
+    }
 
     const idx = this.proposedSquadIds.indexOf(targetId);
     if (idx !== -1) {
@@ -573,12 +577,16 @@ class AvalonGame {
     return { ok: true };
   }
 
-  skipLeader(requesterId) {
+  skipLeader(requesterId, expectedLeaderId) {
     if (this.phase !== 'team_proposal') {
-      return { error: 'انتقال رهبری فقط در مرحله انتخاب تیم ممکن است.' };
+      return { ok: false, ignored: true };
     }
     if (requesterId !== this.room.hostId) {
       return { error: 'فقط میزبان می‌تواند رهبری را منتقل کند.' };
+    }
+    const currentLeaderId = this._getCurrentLeaderId();
+    if (expectedLeaderId && expectedLeaderId !== currentLeaderId) {
+      return { ok: false, ignored: true, stale: true };
     }
     this.proposedSquadIds = [];
     this._advanceLeader();
@@ -687,7 +695,7 @@ class AvalonGame {
   // --- Phase 4: vote_reveal ---
   continueAfterVote(requesterId) {
     if (this.phase !== 'vote_reveal') {
-      return { error: 'الان مرحله نمایش نتیجه رای‌گیری نیست.' };
+      return { ok: false, ignored: true };
     }
     const leaderId = this._getCurrentLeaderId();
     if (requesterId !== this.room.hostId && requesterId !== leaderId) {
@@ -846,7 +854,7 @@ class AvalonGame {
   // --- Phase 6: quest_reveal ---
   nextQuest(requesterId) {
     if (this.phase !== 'quest_reveal') {
-      return { error: 'الان مرحله نتیجه ماموریت نیست.' };
+      return { ok: false, ignored: true };
     }
     const leaderId = this._getCurrentLeaderId();
     if (requesterId !== this.room.hostId && requesterId !== leaderId) {
@@ -1102,6 +1110,13 @@ class AvalonGame {
 
     if (this.phase === 'role_reveal' && this._areAllConnectedReady()) {
       this._enterTeamProposal();
+    } else if (this.phase === 'team_proposal') {
+      this.proposedSquadIds = this.proposedSquadIds.filter((id) => id !== removedId);
+      if (this._getCurrentLeaderId() === removedId) {
+        this.proposedSquadIds = [];
+        this._advanceLeader();
+      }
+      this.broadcast();
     } else if (
       this.phase === 'team_vote' &&
       this.teamVotes.size > 0 &&
@@ -1229,6 +1244,7 @@ class AvalonGame {
 
     const connectedParticipantsCount = participants.filter((p) => p.connected).length;
     const connectedReadyCount = participants.filter((p) => p.connected && p.ready).length;
+    const connectedVotesCount = participants.filter((p) => p.connected && p.hasVoted).length;
 
     const viewerInSquad = viewerIsParticipant && this.proposedSquadIds.includes(viewerId);
     const viewerCanPlayFail = Boolean(viewerRole && viewerRole.team === 'evil');
@@ -1304,6 +1320,7 @@ class AvalonGame {
       readyCount: this.readyPlayers.size,
       connectedReadyCount,
       votesCount: this.teamVotes.size,
+      connectedVotesCount,
       questSubmittedCount: this.phase === 'quest_action' ? this.questCards.size : 0,
       squadHasOfflinePending,
       viewerIsParticipant,

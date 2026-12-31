@@ -930,9 +930,15 @@
     const skipLeaderBtn = document.getElementById('btn-av-skip-leader');
     if (skipLeaderBtn) {
       skipLeaderBtn.addEventListener('click', () => {
+        if (skipLeaderBtn.disabled) return;
         ctx.ensureAudio();
         playAvSound(ctx, 'tap');
-        ctx.sendWS({ type: 'av_skip_leader' });
+        skipLeaderBtn.disabled = true;
+        ctx.sendWS({ type: 'av_skip_leader', expectedLeaderId: g.leaderId });
+        setTimeout(() => {
+          const liveBtn = document.getElementById('btn-av-skip-leader');
+          if (liveBtn) liveBtn.disabled = false;
+        }, 1500);
       });
     }
 
@@ -972,9 +978,11 @@
 
     patchSharedChrome(ctx);
 
+    const shownVotes =
+      g.connectedVotesCount !== undefined ? g.connectedVotesCount : g.votesCount;
     const voteCountEl = document.getElementById('av-vote-count');
     if (voteCountEl) {
-      voteCountEl.textContent = `${toFarsiDigits(g.votesCount)} از ${toFarsiDigits(g.connectedParticipantsCount)} رای`;
+      voteCountEl.textContent = `${toFarsiDigits(shownVotes)} از ${toFarsiDigits(g.connectedParticipantsCount)} رای`;
     }
 
     const voteListEl = document.getElementById('av-vote-status-list');
@@ -986,7 +994,7 @@
     if (myBanner) {
       if (hasVoted) {
         myBanner.classList.remove('hidden');
-        myBanner.innerHTML = `✅ رایت ثبت شد: <strong>${g.viewerVote === 'approve' ? '👍 موافقم (تایید)' : '👎 مخالفم (رد)'}</strong> — منتظر رای بقیه (${toFarsiDigits(g.votesCount)} از ${toFarsiDigits(g.connectedParticipantsCount)})`;
+        myBanner.innerHTML = `✅ رایت ثبت شد: <strong>${g.viewerVote === 'approve' ? '👍 موافقم (تایید)' : '👎 مخالفم (رد)'}</strong> — منتظر رای بقیه (${toFarsiDigits(shownVotes)} از ${toFarsiDigits(g.connectedParticipantsCount)})`;
       } else {
         myBanner.classList.add('hidden');
       }
@@ -1054,7 +1062,7 @@
             <div id="av-my-vote-banner" class="av-my-vote-banner ${hasVoted ? '' : 'hidden'}">
               ${
                 hasVoted
-                  ? `✅ رایت ثبت شد: <strong>${g.viewerVote === 'approve' ? '👍 موافقم (تایید)' : '👎 مخالفم (رد)'}</strong> — منتظر رای بقیه (${toFarsiDigits(g.votesCount)} از ${toFarsiDigits(g.connectedParticipantsCount)})`
+                  ? `✅ رایت ثبت شد: <strong>${g.viewerVote === 'approve' ? '👍 موافقم (تایید)' : '👎 مخالفم (رد)'}</strong> — منتظر رای بقیه (${toFarsiDigits(g.connectedVotesCount !== undefined ? g.connectedVotesCount : g.votesCount)} از ${toFarsiDigits(g.connectedParticipantsCount)})`
                   : ''
               }
             </div>
@@ -1090,7 +1098,7 @@
           <div class="card-title">
             <span>📊 وضعیت رای‌گیری</span>
             <span id="av-vote-count" style="font-size: 0.82rem; color: var(--text-muted);">
-              ${toFarsiDigits(g.votesCount)} از ${toFarsiDigits(g.connectedParticipantsCount)} رای
+              ${toFarsiDigits(g.connectedVotesCount !== undefined ? g.connectedVotesCount : g.votesCount)} از ${toFarsiDigits(g.connectedParticipantsCount)} رای
             </span>
           </div>
           <div id="av-vote-status-list" class="sc-player-list">

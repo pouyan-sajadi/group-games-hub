@@ -316,7 +316,6 @@
     const { escapeHtml, toFarsiDigits, getHostUsername } = ctx;
 
     const team = g.activeTeam || { nameFa: 'تیم', emoji: '🎭', color: '#8b5cf6' };
-    const diffMeta = g.difficultyMeta || { emoji: '🎲', name: 'مخلوط همه' };
 
     rc.renderedKey = [
       r.code || '',
@@ -437,6 +436,13 @@
         startBtn.disabled = true;
         if (typeof ctx.ensureAudio === 'function') ctx.ensureAudio();
         ctx.sendWS({ type: 'rc_start_turn' });
+        setTimeout(() => {
+          if (rc.startTurnSentForIndex === g.turnIndex) {
+            rc.startTurnSentForIndex = null;
+            const liveBtn = document.getElementById('btn-rc-start-turn');
+            if (liveBtn) liveBtn.disabled = false;
+          }
+        }, 2000);
       });
     }
 
@@ -642,6 +648,17 @@
             <span id="rc-actor-turn-score">${toFarsiDigits(g.turnCorrectCount || 0)} حرکت حدس‌زده‌شده در این نوبت</span>
           </div>
         </section>
+        ${
+          isHost
+            ? `
+          <div class="rc-util-row">
+            <button id="btn-rc-host-end" type="button" class="btn btn-secondary btn-sm rc-grow">
+              ⏹️ پایان نوبت (میزبان)
+            </button>
+          </div>
+        `
+            : ''
+        }
       `;
     } else if (isTeammate) {
       // 3rd member on active team also NEVER sees currentWord
@@ -657,6 +674,17 @@
             <span id="rc-actor-turn-score">${toFarsiDigits(g.turnCorrectCount || 0)} حرکت حدس‌زده‌شده در این نوبت</span>
           </div>
         </section>
+        ${
+          isHost
+            ? `
+          <div class="rc-util-row">
+            <button id="btn-rc-host-end" type="button" class="btn btn-secondary btn-sm rc-grow">
+              ⏹️ پایان نوبت (میزبان)
+            </button>
+          </div>
+        `
+            : ''
+        }
       `;
     } else {
       // Spectator view (other teams / watchers)
@@ -782,6 +810,9 @@
 
   // --- Phase 3: turn_summary ---
   function renderTurnSummary(container, ctx) {
+    const prevLog = container ? container.querySelector('.rc-word-log') : null;
+    const prevScroll = prevLog ? prevLog.scrollTop : 0;
+
     const r = ctx.state.room;
     const g = ctx.state.game;
     const isHost = ctx.state.you === r.hostId;
@@ -860,6 +891,9 @@
     if (typeof ctx.bindRoomTopControls === 'function') ctx.bindRoomTopControls();
     if (typeof ctx.bindLateJoinHandlers === 'function') ctx.bindLateJoinHandlers();
 
+    const nextLog = container ? container.querySelector('.rc-word-log') : null;
+    if (nextLog && prevScroll) nextLog.scrollTop = prevScroll;
+
     if (canControl) {
       container.querySelectorAll('[data-rc-toggle-idx]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -877,6 +911,13 @@
           nextBtn.disabled = true;
           if (typeof ctx.ensureAudio === 'function') ctx.ensureAudio();
           ctx.sendWS({ type: 'rc_next_turn', expectedTurnIndex: g.turnIndex });
+          setTimeout(() => {
+            if (rc.nextTurnSentForIndex === g.turnIndex) {
+              rc.nextTurnSentForIndex = null;
+              const liveBtn = document.getElementById('btn-rc-next-turn');
+              if (liveBtn) liveBtn.disabled = false;
+            }
+          }, 2000);
         });
       }
     }

@@ -719,7 +719,7 @@ const wsServer = attachWebSocketServer(server, (wsClient, req, handlers) => {
         break;
       case 'av_skip_leader':
         if (typeof currentRoom.game.skipLeader === 'function') {
-          const res = currentRoom.game.skipLeader(currentPlayerId);
+          const res = currentRoom.game.skipLeader(currentPlayerId, msg.expectedLeaderId);
           if (res && res.error) {
             wsClient.sendJSON({ type: 'error', message: res.error });
           }

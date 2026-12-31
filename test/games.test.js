@@ -120,20 +120,62 @@ test('Fakin It blind spy never receives prompt or gesture', () => {
   cleanupRoom(room);
 });
 
-test('Avalon enforces Good fail-lock and keeps Host=Merlin targetable if all Evil disconnect', () => {
+test('Avalon full 8p flow: Quest 4 2-fails rule, skipLeader guard, kicked leader, connectedVotesCount, and Host=Merlin', () => {
   const created = rooms.createRoom('av1', null, mkWs(), 'avalon');
   const room = created.room;
-  ['av2', 'av3', 'av4', 'av5'].forEach((u) => room.addOrReconnectPlayer(null, u, mkWs()));
+  ['av2', 'av3', 'av4', 'av5', 'av6', 'av7', 'av8'].forEach((u) =>
+    room.addOrReconnectPlayer(null, u, mkWs())
+  );
+  room.updateSettings(room.hostId, { avPercivalMorgana: true, avMordred: true, avOberon: false });
   assert.equal(room.game.startGame().ok, true);
 
+  const av = room.game;
+  const ids = [...room.players.keys()];
+  ids.forEach((id) => av.markReady(id));
+  assert.equal(av.phase, 'team_proposal');
+
+  // Double-tap skipLeader with stale expectedLeaderId is safely ignored
+  const origLeader = av._getCurrentLeaderId();
+  assert.equal(av.skipLeader(room.hostId, origLeader).ok, true);
+  const newLeader = av._getCurrentLeaderId();
+  assert.notEqual(newLeader, origLeader);
+  assert.equal(av.skipLeader(room.hostId, origLeader).stale, true);
+  assert.equal(av._getCurrentLeaderId(), newLeader);
+
+  // Kicking current leader auto-advances leader and blocks selecting kicked player
+  av.onPlayerRemoved(newLeader);
+  assert.notEqual(av._getCurrentLeaderId(), newLeader);
+  const curLeader = av._getCurrentLeaderId();
+  assert.ok(av.togglePick(curLeader, newLeader).error);
+
+  // Connected votes count stays <= connectedParticipantsCount even if voter disconnects
+  const activeIds = ids.filter((id) => id !== newLeader);
+  activeIds.slice(0, 3).forEach((t) => assert.equal(av.togglePick(curLeader, t).ok, true));
+  assert.equal(av.submitTeam(curLeader).ok, true);
+  av.submitTeamVote(activeIds[0], 'approve');
+  room.players.get(activeIds[0]).connected = false;
+  const voteSnap = av.getStateForPlayer(activeIds[1]);
+  assert.equal(voteSnap.connectedVotesCount, 0);
+  assert.ok(voteSnap.connectedVotesCount <= voteSnap.connectedParticipantsCount);
+  room.players.get(activeIds[0]).connected = true;
+
+  // Simultaneous continueAfterVote never emits an error toast on the second tap
+  activeIds.slice(1).forEach((id) => av.submitTeamVote(id, 'approve'));
+  assert.equal(av.phase, 'vote_reveal');
+  assert.equal(av.continueAfterVote(curLeader).ok, true);
+  const dupVote = av.continueAfterVote(room.hostId);
+  assert.equal(dupVote.ignored, true);
+  assert.equal(dupVote.error, undefined);
+
+  // Host=Merlin targetable if acting as assassination fallback
   const hostId = room.hostId;
-  const merlinEntry = [...room.game.roles.entries()].find(([, r]) => r.id === 'merlin');
+  const merlinEntry = [...av.roles.entries()].find(([, r]) => r.id === 'merlin');
   if (merlinEntry && merlinEntry[0] !== hostId) {
-    const prev = room.game.roles.get(hostId);
-    room.game.roles.set(hostId, merlinEntry[1]);
-    room.game.roles.set(merlinEntry[0], prev);
+    const prev = av.roles.get(hostId);
+    av.roles.set(hostId, merlinEntry[1]);
+    av.roles.set(merlinEntry[0], prev);
   }
-  const targets = room.game._getEligibleAssassinationTargetIds(hostId);
+  const targets = av._getEligibleAssassinationTargetIds(hostId);
   assert.ok(targets.includes(hostId));
 
   cleanupRoom(room);

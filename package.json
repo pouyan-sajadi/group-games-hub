@@ -1,10 +1,11 @@
 {
   "name": "group-games-hub",
   "version": "1.0.0",
-  "description": "Multiplayer phone party games for friends (starting with Farsi Heads Up!)",
+  "description": "Zero-dependency multiplayer Farsi party games hub for mobile gatherings",
   "main": "server/index.js",
   "scripts": {
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=18.0.0"

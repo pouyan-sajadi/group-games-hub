@@ -3,13 +3,15 @@ const { createGameInstance, isPlayableGame, supportsMidGameJoin } = require('./g
 const persistence = require('./platform/persistence');
 
 const rooms = new Map();
+const MAX_ACTIVE_ROOMS = Number(process.env.MAX_ACTIVE_ROOMS) || 250;
+const MAX_PLAYERS_PER_ROOM = 20; // 16 active players + safe buffer for spectators
 
 function generateRoomCode() {
   for (let attempt = 0; attempt < 50; attempt++) {
-    const code = String(Math.floor(1000 + Math.random() * 9000));
+    const code = String(crypto.randomInt(1000, 10000));
     if (!rooms.has(code)) return code;
   }
-  return String(Math.floor(10000 + Math.random() * 90000));
+  return String(crypto.randomInt(10000, 100000));
 }
 
 function generatePlayerId() {
@@ -359,6 +361,11 @@ class Room {
 
     // 3. Brand-new player entering the room
     const all = this.getActivePlayers();
+    if (all.length >= MAX_PLAYERS_PER_ROOM) {
+      return {
+        error: `ظرفیت این اتاق پر شده است (حداکثر ${MAX_PLAYERS_PER_ROOM} نفر).`,
+      };
+    }
     const blueCount = all.filter((p) => p.team === 'blue').length;
     const redCount = all.filter((p) => p.team === 'red').length;
     const team = blueCount <= redCount ? 'blue' : 'red';
@@ -859,6 +866,11 @@ function isValidClientPlayerId(id) {
 }
 
 function createRoom(rawUsername, playerId, wsClient, gameType = 'headsup') {
+  if (rooms.size >= MAX_ACTIVE_ROOMS) {
+    return {
+      error: 'ظرفیت اتاق‌های فعال سرور فعلاً پر است. لطفاً چند دقیقه بعد دوباره امتحان کن.',
+    };
+  }
   const code = generateRoomCode();
   const cleanUsername = persistence.normalizeUsername(rawUsername);
   const hostPlayer = {
@@ -929,10 +941,30 @@ const cleanupInterval = setInterval(() => {
 }, 10 * 60 * 1000);
 if (cleanupInterval.unref) cleanupInterval.unref();
 
+function shutdownAllRooms() {
+  clearInterval(cleanupInterval);
+  for (const room of rooms.values()) {
+    room.clearPendingLateJoins();
+    if (room.game && typeof room.game.clearTimers === 'function') {
+      room.game.clearTimers();
+    }
+    for (const ws of room.sockets.values()) {
+      try {
+        ws.close(1001);
+      } catch (_) {}
+    }
+    room.sockets.clear();
+  }
+  rooms.clear();
+}
+
 module.exports = {
   Room,
   createRoom,
   getRoom,
   removeUsernameFromAllRooms,
+  shutdownAllRooms,
   rooms,
+  MAX_ACTIVE_ROOMS,
+  MAX_PLAYERS_PER_ROOM,
 };

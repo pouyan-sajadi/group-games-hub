@@ -3,9 +3,16 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { attachWebSocketServer } = require('./ws');
-const { createRoom, getRoom, removeUsernameFromAllRooms } = require('./rooms');
+const { createRoom, getRoom, removeUsernameFromAllRooms, shutdownAllRooms } = require('./rooms');
 const { getGameCatalog } = require('./games/registry');
 const persistence = require('./platform/persistence');
+const {
+  getClientIp,
+  isSameOrigin,
+  getSecurityHeaders,
+  safeParseUrl,
+  SlidingWindowRateLimiter,
+} = require('./security');
 const { getCategoryList, getWordsForCategory } = require('../data/farsi-words');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -21,62 +28,34 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-const DELETE_RATE_WINDOW_MS = 10 * 60 * 1000;
-const DELETE_RATE_MAX = 5;
-const deleteRateByIp = new Map();
+const registerLimiter = new SlidingWindowRateLimiter({ windowMs: 15 * 60 * 1000, max: 20 });
+const signinLimiter = new SlidingWindowRateLimiter({ windowMs: 10 * 60 * 1000, max: 60 });
+const profileGetLimiter = new SlidingWindowRateLimiter({ windowMs: 5 * 60 * 1000, max: 90 });
+const deleteLimiter = new SlidingWindowRateLimiter({ windowMs: 10 * 60 * 1000, max: 5 });
+const roomCreateLimiter = new SlidingWindowRateLimiter({ windowMs: 10 * 60 * 1000, max: 15 });
+const roomJoinMissLimiter = new SlidingWindowRateLimiter({ windowMs: 5 * 60 * 1000, max: 15 });
 
-function getClientIp(req) {
-  const xff = req.headers && req.headers['x-forwarded-for'];
-  if (typeof xff === 'string' && xff.trim()) {
-    return xff.split(',')[0].trim();
-  }
-  return (req.socket && req.socket.remoteAddress) || 'unknown';
-}
-
-function checkDeleteRateLimit(req) {
-  const ip = getClientIp(req);
-  const now = Date.now();
-  const windowStart = now - DELETE_RATE_WINDOW_MS;
-  const stamps = (deleteRateByIp.get(ip) || []).filter((ts) => ts > windowStart);
-  if (stamps.length >= DELETE_RATE_MAX) {
-    deleteRateByIp.set(ip, stamps);
-    return false;
-  }
-  stamps.push(now);
-  deleteRateByIp.set(ip, stamps);
-  if (deleteRateByIp.size > 2000) {
-    for (const [k, list] of deleteRateByIp.entries()) {
-      const kept = list.filter((ts) => ts > windowStart);
-      if (kept.length === 0) deleteRateByIp.delete(k);
-      else deleteRateByIp.set(k, kept);
-    }
-  }
-  return true;
-}
-
-function isSameOrigin(req) {
-  const origin = req.headers && req.headers.origin;
-  if (!origin) return true;
-  const host = String(
-    (req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0]
-  )
-    .trim()
-    .toLowerCase();
-  if (!host) return false;
-  try {
-    const originHost = new URL(origin).host.toLowerCase();
-    return originHost === host;
-  } catch (_) {
-    return false;
-  }
-}
-
-function sendJSON(res, status, data) {
+function sendJSON(req, res, status, data, extraHeaders = {}) {
   res.writeHead(status, {
+    ...getSecurityHeaders(req),
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...extraHeaders,
   });
   res.end(JSON.stringify(data));
+}
+
+function sendRateLimited(req, res, retryAfterSec, message) {
+  return sendJSON(
+    req,
+    res,
+    429,
+    {
+      ok: false,
+      error: message || 'تعداد درخواست‌ها بیش از حد مجاز است. لطفاً کمی بعد دوباره امتحان کن.',
+    },
+    { 'Retry-After': String(retryAfterSec || 60) }
+  );
 }
 
 function readJsonBody(req, maxBytes = 16384) {
@@ -106,145 +85,230 @@ function readJsonBody(req, maxBytes = 16384) {
 }
 
 const server = http.createServer(async (req, res) => {
-  const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  const pathname = parsedUrl.pathname;
-  const method = (req.method || 'GET').toUpperCase();
+  try {
+    const parsedUrl = safeParseUrl(req.url);
+    if (!parsedUrl) {
+      return sendJSON(req, res, 400, { ok: false, error: 'آدرس درخواست نامعتبر است.' });
+    }
+    const pathname = parsedUrl.pathname;
+    const method = (req.method || 'GET').toUpperCase();
+    const clientIp = getClientIp(req);
 
-  if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
-    persistence.keepAliveIfDue();
-    if (method === 'HEAD') {
-      res.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-      });
-      return res.end();
-    }
-    const games = getGameCatalog();
-    return sendJSON(res, 200, {
-      ok: true,
-      gamesLive: games.filter((g) => g.status === 'live').length,
-      gamesTotal: games.length,
-      persistence: persistence.isConfigured(),
-    });
-  }
-
-  if (pathname === '/api/games' && method === 'GET') {
-    return sendJSON(res, 200, { games: getGameCatalog() });
-  }
-
-  if (pathname === '/api/categories' && method === 'GET') {
-    return sendJSON(res, 200, { categories: getCategoryList() });
-  }
-
-  if (pathname === '/api/words' && method === 'GET') {
-    const category = parsedUrl.searchParams.get('category') || 'mix';
-    const words = getWordsForCategory(category);
-    return sendJSON(res, 200, { category, words });
-  }
-
-  // --- Member Username Auth & Profile APIs ---
-  if (pathname === '/api/members/signin' && method === 'POST') {
-    try {
-      const body = await readJsonBody(req);
-      const result = await persistence.signInMember(body.username);
-      return sendJSON(res, result.status || (result.ok ? 200 : 400), result);
-    } catch (err) {
-      return sendJSON(res, 400, { ok: false, error: 'درخواست نامعتبر است.' });
-    }
-  }
-
-  if (pathname === '/api/members/register' && method === 'POST') {
-    try {
-      const body = await readJsonBody(req);
-      const result = await persistence.registerMember(body.username);
-      return sendJSON(res, result.status || (result.ok ? 201 : 400), result);
-    } catch (err) {
-      return sendJSON(res, 400, { ok: false, error: 'درخواست نامعتبر است.' });
-    }
-  }
-
-  if (pathname.startsWith('/api/members/') && method === 'GET') {
-    const rawSegment = pathname.slice('/api/members/'.length);
-    let decodedUsername = rawSegment;
-    try {
-      decodedUsername = decodeURIComponent(rawSegment);
-    } catch (_) {
-      return sendJSON(res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
-    }
-    if (!decodedUsername || decodedUsername.includes('/') || decodedUsername.includes('\\')) {
-      return sendJSON(res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
-    }
-    const result = await persistence.getMemberProfile(decodedUsername);
-    return sendJSON(res, result.status || (result.ok ? 200 : 404), result);
-  }
-
-  if (pathname.startsWith('/api/members/') && method === 'DELETE') {
-    const rawSegment = pathname.slice('/api/members/'.length);
-    let decodedUsername = rawSegment;
-    try {
-      decodedUsername = decodeURIComponent(rawSegment);
-    } catch (_) {
-      return sendJSON(res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
-    }
-    if (!decodedUsername || decodedUsername.includes('/') || decodedUsername.includes('\\')) {
-      return sendJSON(res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
-    }
-    if (!isSameOrigin(req)) {
-      return sendJSON(res, 403, { ok: false, error: 'درخواست غیرمجاز است.' });
-    }
-    const token = req.headers && req.headers['x-member-token'];
-    if (!persistence.verifyMemberToken(decodedUsername, token)) {
-      return sendJSON(res, 403, { ok: false, error: 'احراز هویت برای حذف پروفایل نامعتبر است.' });
-    }
-    if (!checkDeleteRateLimit(req)) {
-      return sendJSON(res, 429, {
-        ok: false,
-        error: 'تعداد درخواست‌های حذف بیش از حد مجاز است. لطفاً چند دقیقه بعد دوباره امتحان کن.',
+    if (pathname === '/api/health' && (method === 'GET' || method === 'HEAD')) {
+      persistence.keepAliveIfDue();
+      if (method === 'HEAD') {
+        res.writeHead(200, {
+          ...getSecurityHeaders(req),
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+        });
+        return res.end();
+      }
+      const games = getGameCatalog();
+      return sendJSON(req, res, 200, {
+        ok: true,
+        gamesLive: games.filter((g) => g.status === 'live').length,
+        gamesTotal: games.length,
+        persistence: persistence.isConfigured(),
       });
     }
-    const result = await persistence.deleteMember(decodedUsername);
-    if (result.ok) {
-      removeUsernameFromAllRooms(result.username || decodedUsername);
+
+    if (pathname === '/api/games' && method === 'GET') {
+      return sendJSON(req, res, 200, { games: getGameCatalog() });
     }
-    return sendJSON(res, result.status || (result.ok ? 200 : 400), result);
-  }
 
-  // Static files from /public
-  let filePath = pathname === '/' ? '/index.html' : pathname;
-  filePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, '');
-  const fullPath = path.join(PUBLIC_DIR, filePath);
+    if (pathname === '/api/categories' && method === 'GET') {
+      return sendJSON(req, res, 200, { categories: getCategoryList() });
+    }
 
-  if (fullPath !== PUBLIC_DIR && !fullPath.startsWith(PUBLIC_DIR + path.sep)) {
-    res.writeHead(403);
-    res.end('Forbidden');
-    return;
-  }
+    if (pathname === '/api/words' && method === 'GET') {
+      const category = parsedUrl.searchParams.get('category') || 'mix';
+      const words = getWordsForCategory(category);
+      return sendJSON(req, res, 200, { category, words });
+    }
 
-  fs.readFile(fullPath, (err, content) => {
-    if (err) {
-      // SPA fallback to index.html
-      fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (err2, fallback) => {
-        if (err2) {
-          res.writeHead(404);
-          res.end('Not found');
-          return;
-        }
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(fallback);
+    // --- Member Username Auth & Profile APIs ---
+    if (pathname === '/api/members/signin' && method === 'POST') {
+      if (!isSameOrigin(req)) {
+        return sendJSON(req, res, 403, { ok: false, error: 'درخواست غیرمجاز است.' });
+      }
+      const rl = signinLimiter.check(clientIp);
+      if (!rl.allowed) {
+        return sendRateLimited(req, res, rl.retryAfterSec);
+      }
+      try {
+        const body = await readJsonBody(req);
+        const result = await persistence.signInMember(body.username);
+        return sendJSON(req, res, result.status || (result.ok ? 200 : 400), result);
+      } catch (err) {
+        const status = err && err.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+        return sendJSON(req, res, status, { ok: false, error: 'درخواست نامعتبر است.' });
+      }
+    }
+
+    if (pathname === '/api/members/register' && method === 'POST') {
+      if (!isSameOrigin(req)) {
+        return sendJSON(req, res, 403, { ok: false, error: 'درخواست غیرمجاز است.' });
+      }
+      const rl = registerLimiter.check(clientIp);
+      if (!rl.allowed) {
+        return sendRateLimited(req, res, rl.retryAfterSec);
+      }
+      try {
+        const body = await readJsonBody(req);
+        const result = await persistence.registerMember(body.username);
+        return sendJSON(req, res, result.status || (result.ok ? 201 : 400), result);
+      } catch (err) {
+        const status = err && err.message === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+        return sendJSON(req, res, status, { ok: false, error: 'درخواست نامعتبر است.' });
+      }
+    }
+
+    if (pathname.startsWith('/api/members/') && method === 'GET') {
+      const rl = profileGetLimiter.check(clientIp);
+      if (!rl.allowed) {
+        return sendRateLimited(req, res, rl.retryAfterSec);
+      }
+      const rawSegment = pathname.slice('/api/members/'.length);
+      let decodedUsername = rawSegment;
+      try {
+        decodedUsername = decodeURIComponent(rawSegment);
+      } catch (_) {
+        return sendJSON(req, res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
+      }
+      if (!decodedUsername || decodedUsername.includes('/') || decodedUsername.includes('\\')) {
+        return sendJSON(req, res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
+      }
+      const result = await persistence.getMemberProfile(decodedUsername);
+      return sendJSON(req, res, result.status || (result.ok ? 200 : 404), result);
+    }
+
+    if (pathname.startsWith('/api/members/') && method === 'DELETE') {
+      const rawSegment = pathname.slice('/api/members/'.length);
+      let decodedUsername = rawSegment;
+      try {
+        decodedUsername = decodeURIComponent(rawSegment);
+      } catch (_) {
+        return sendJSON(req, res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
+      }
+      if (!decodedUsername || decodedUsername.includes('/') || decodedUsername.includes('\\')) {
+        return sendJSON(req, res, 400, { ok: false, error: 'نام کاربری نامعتبر است.' });
+      }
+      if (!isSameOrigin(req)) {
+        return sendJSON(req, res, 403, { ok: false, error: 'درخواست غیرمجاز است.' });
+      }
+      const token = req.headers && req.headers['x-member-token'];
+      if (!persistence.verifyMemberToken(decodedUsername, token)) {
+        return sendJSON(req, res, 403, {
+          ok: false,
+          error: 'احراز هویت برای حذف پروفایل نامعتبر است.',
+        });
+      }
+      const rl = deleteLimiter.check(clientIp);
+      if (!rl.allowed) {
+        return sendRateLimited(
+          req,
+          res,
+          rl.retryAfterSec,
+          'تعداد درخواست‌های حذف بیش از حد مجاز است. لطفاً چند دقیقه بعد دوباره امتحان کن.'
+        );
+      }
+      const result = await persistence.deleteMember(decodedUsername);
+      if (result.ok) {
+        removeUsernameFromAllRooms(result.username || decodedUsername);
+      }
+      return sendJSON(req, res, result.status || (result.ok ? 200 : 400), result);
+    }
+
+    // Never fall through unknown /api/* routes into SPA HTML
+    if (pathname.startsWith('/api/')) {
+      return sendJSON(req, res, 404, { ok: false, error: 'مسیر API پیدا نشد.' });
+    }
+
+    if (method !== 'GET' && method !== 'HEAD') {
+      res.writeHead(405, {
+        ...getSecurityHeaders(req),
+        Allow: 'GET, HEAD',
+        'Content-Type': 'text/plain; charset=utf-8',
       });
+      res.end('Method Not Allowed');
       return;
     }
 
-    const ext = path.extname(fullPath).toLowerCase();
-    res.writeHead(200, {
-      'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
+    // Static files from /public
+    let filePath = pathname === '/' ? '/index.html' : pathname;
+    try {
+      filePath = decodeURIComponent(filePath);
+    } catch (_) {
+      res.writeHead(400, { ...getSecurityHeaders(req), 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Bad Request');
+      return;
+    }
+    filePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, '');
+
+    // Block dotfiles / hidden segments defensively
+    if (filePath.split(/[/\\]/).some((seg) => seg.startsWith('.'))) {
+      res.writeHead(403, { ...getSecurityHeaders(req), 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+
+    const fullPath = path.join(PUBLIC_DIR, filePath);
+    if (fullPath !== PUBLIC_DIR && !fullPath.startsWith(PUBLIC_DIR + path.sep)) {
+      res.writeHead(403, { ...getSecurityHeaders(req), 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Forbidden');
+      return;
+    }
+
+    fs.readFile(fullPath, (err, content) => {
+      if (err) {
+        // SPA fallback to index.html
+        fs.readFile(path.join(PUBLIC_DIR, 'index.html'), (err2, fallback) => {
+          if (err2) {
+            res.writeHead(404, {
+              ...getSecurityHeaders(req),
+              'Content-Type': 'text/plain; charset=utf-8',
+            });
+            res.end('Not found');
+            return;
+          }
+          res.writeHead(200, {
+            ...getSecurityHeaders(req, { isHtml: true }),
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'no-cache',
+          });
+          res.end(method === 'HEAD' ? undefined : fallback);
+        });
+        return;
+      }
+
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, {
+        ...getSecurityHeaders(req, { isHtml: ext === '.html' }),
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+      });
+      res.end(method === 'HEAD' ? undefined : content);
     });
-    res.end(content);
-  });
+  } catch (err) {
+    console.error('[http] unexpected error:', err && err.message ? err.message : err);
+    if (!res.headersSent) {
+      sendJSON(req, res, 500, { ok: false, error: 'خطای داخلی سرور.' });
+    } else {
+      try {
+        res.end();
+      } catch (_) {}
+    }
+  }
 });
 
-attachWebSocketServer(server, (wsClient, _req, handlers) => {
+// Slowloris & reverse-proxy timeout hardening
+server.headersTimeout = 15000;
+server.requestTimeout = 30000;
+server.keepAliveTimeout = 65000;
+
+const wsServer = attachWebSocketServer(server, (wsClient, req, handlers) => {
+  const clientIp = wsClient.clientIp || getClientIp(req);
   let currentRoom = null;
   let currentPlayerId = null;
 
@@ -255,48 +319,75 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
     } catch (_) {
       return;
     }
-
-    const type = msg.type;
-
-    if (type === 'create_room') {
-      if (currentRoom && currentPlayerId) {
-        currentRoom.disconnectPlayer(currentPlayerId, wsClient);
-      }
-      const { room, player } = createRoom(
-        msg.username || msg.name,
-        msg.playerId,
-        wsClient,
-        msg.gameType
-      );
-      currentRoom = room;
-      currentPlayerId = player.id;
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') {
       return;
     }
 
-    if (type === 'join_room') {
-      const code = String(msg.code || '').trim();
-      const room = getRoom(code);
-      if (!room) {
-        wsClient.sendJSON({
-          type: 'error',
-          code: 'ROOM_NOT_FOUND',
-          message: 'اتاقی با این کد پیدا نشد!',
-        });
+    try {
+      const type = msg.type;
+
+      if (type === 'create_room') {
+        const rl = roomCreateLimiter.check(clientIp);
+        if (!rl.allowed) {
+          wsClient.sendJSON({
+            type: 'error',
+            message: 'تعداد ساخت اتاق بیش از حد مجاز است. لطفاً کمی بعد دوباره امتحان کن.',
+          });
+          return;
+        }
+        if (currentRoom && currentPlayerId) {
+          currentRoom.disconnectPlayer(currentPlayerId, wsClient);
+          currentRoom = null;
+          currentPlayerId = null;
+        }
+        const created = createRoom(
+          msg.username || msg.name,
+          msg.playerId,
+          wsClient,
+          msg.gameType
+        );
+        if (created && created.error) {
+          wsClient.sendJSON({ type: 'error', message: created.error });
+          return;
+        }
+        currentRoom = created.room;
+        currentPlayerId = created.player.id;
         return;
       }
-      if (currentRoom && currentPlayerId && currentRoom.code !== room.code) {
-        currentRoom.disconnectPlayer(currentPlayerId, wsClient);
+
+      if (type === 'join_room') {
+        const code = String(msg.code || '').trim();
+        const room = getRoom(code);
+        if (!room) {
+          const rl = roomJoinMissLimiter.check(clientIp);
+          wsClient.sendJSON({
+            type: 'error',
+            code: 'ROOM_NOT_FOUND',
+            message: rl.allowed
+              ? 'اتاقی با این کد پیدا نشد!'
+              : 'تلاش‌های ناموفق زیاد شد. لطفاً چند دقیقه بعد دوباره امتحان کن.',
+          });
+          return;
+        }
+        if (currentRoom && currentPlayerId && currentRoom.code !== room.code) {
+          currentRoom.disconnectPlayer(currentPlayerId, wsClient);
+          currentRoom = null;
+          currentPlayerId = null;
+        }
+        const player = room.addOrReconnectPlayer(msg.playerId, msg.username || msg.name, wsClient);
+        if (player && player.error) {
+          wsClient.sendJSON({ type: 'error', message: player.error });
+          return;
+        }
+        currentRoom = room;
+        currentPlayerId = player.id;
+        return;
       }
-      const player = room.addOrReconnectPlayer(msg.playerId, msg.username || msg.name, wsClient);
-      currentRoom = room;
-      currentPlayerId = player.id;
-      return;
-    }
 
-    if (!currentRoom || !currentPlayerId) return;
-    currentRoom.touch();
+      if (!currentRoom || !currentPlayerId) return;
+      currentRoom.touch();
 
-    switch (type) {
+      switch (type) {
       case 'leave_room':
         currentRoom.removePlayer(currentPlayerId, currentPlayerId);
         currentRoom = null;
@@ -924,6 +1015,10 @@ attachWebSocketServer(server, (wsClient, _req, handlers) => {
       default:
         break;
     }
+    } catch (err) {
+      console.error('[ws] message handler error:', err && err.message ? err.message : err);
+      wsClient.sendJSON({ type: 'error', message: 'خطایی در پردازش پیام رخ داد.' });
+    }
   };
 
   handlers.onClose = () => {
@@ -945,7 +1040,27 @@ function getLocalIP() {
   return 'localhost';
 }
 
+function gracefulShutdown(signal) {
+  console.log(`\n[server] Received ${signal}, shutting down gracefully...`);
+  wsServer.closeAll();
+  shutdownAllRooms();
+  server.close(() => {
+    process.exit(0);
+  });
+  const forceExit = setTimeout(() => process.exit(0), 5000);
+  if (forceExit.unref) forceExit.unref();
+}
+
 if (require.main === module) {
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('unhandledRejection', (reason) => {
+    console.error('[process] unhandledRejection:', reason && reason.message ? reason.message : reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[process] uncaughtException:', err && err.message ? err.message : err);
+  });
+
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`\n🎉 Group Games Server (بازی‌های دورهمی) running!`);
     console.log(`   Local:   http://localhost:${PORT}`);
@@ -953,4 +1068,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server };
+module.exports = { server, wsServer };
